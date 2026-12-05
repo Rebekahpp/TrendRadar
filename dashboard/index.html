@@ -4521,9 +4521,7 @@ async function _loadStageContentForProject(container, pid, stage) {
       stageHtml += '<button id="btn-toggle-md-edit" class="btn" style="font-size:11px;background:#eff6ff;color:#1d4ed8;border-color:#93c5fd;font-weight:600" onclick="toggleArticleMdEditor()">✏️ 改字（编辑原文）</button>';
       stageHtml += '<button id="btn-save-md-edit" class="btn btn-primary" style="display:none;font-size:11px;background:#059669" onclick="saveArticleMdEdit()">💾 保存修改</button>';
       stageHtml += '<button class="btn" style="font-size:11px" onclick="copyArticle(\'' + escapeJs(proj.article_file) + '\')">📋 复制</button>';
-      if (/\[IMAGE:\s*[^\]]+\]/.test(_articleContent)) {
-        stageHtml += '<button class="btn" style="font-size:11px;background:#f0fdf4;color:#166534;border-color:#86efac" onclick="generateArticleImages(\'' + escapeJs(proj.article_file) + '\', ' + (proj.id || 'null') + ')">🎨 配图</button>';
-      }
+      stageHtml += '<button class="btn" style="font-size:11px;background:#f0fdf4;color:#166534;border-color:#86efac" onclick="generateArticleImages(\'' + escapeJs(proj.article_file) + '\', ' + (proj.id || 'null') + ')">🎨 配图台</button>';
       stageHtml += '</div></div>';
       // 局部 AI 自然润色抽屉
       stageHtml += '<div id="article-polish-drawer" style="display:none;padding:14px 18px;background:linear-gradient(135deg,#faf5ff,#eff6ff);border-bottom:1px solid #ddd6fe">' +
@@ -4634,12 +4632,22 @@ async function _loadStageContentForProject(container, pid, stage) {
         stageHtml += '</div>';
       }
 
-      // 3) 修改方向（Prompt 输入框）
-      stageHtml += '<div style="border:1px solid #e2e8f0;border-radius:10px;background:white;padding:14px">';
-      stageHtml += '<div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px">✏️ 修改方向（可选）</div>';
-      stageHtml += '<textarea id="revision-prompt" placeholder="输入额外修改指令，如：\n- 加强对创业者的实操建议\n- 语气更犀利\n- 增加具体数据支撑" style="width:100%;box-sizing:border-box;min-height:80px;border:1px solid #d1d5db;border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.6;resize:vertical;font-family:inherit"></textarea>';
-      stageHtml += '<button class="btn" style="font-size:12px;width:100%;margin-top:8px;background:#f59e0b;color:white;font-weight:600" onclick="reviseArticleWithPrompt(\'' + escapeJs(proj.article_file) + '\',\'' + escapeJs(proj.review_file || '') + '\',' + pid + ')">🔄 重新生成文章</button>';
+      // 3) 多轮审稿共创对话 & 历史版本时光机（支持查看每轮修改摘要、随时退回旧版换策略重改）
+      stageHtml += '<div style="border:1px solid #bfdbfe;border-radius:10px;background:linear-gradient(180deg,#f8fbff,#ffffff);padding:14px">';
+      stageHtml += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
+        '<div style="font-size:12.5px;font-weight:700;color:#1e3a8a">💬 多轮审稿共创 & 版本回滚</div>' +
+        '<span id="coedit-ver-badge" style="font-size:11px;padding:1px 7px;border-radius:999px;background:#dbeafe;color:#1d4ed8;font-weight:700">加载中...</span></div>';
+      stageHtml += '<div style="font-size:11px;color:#64748b;line-height:1.5;margin-bottom:8px">像和主编对话一样一次提多条意见（调章节顺序、改小标题、修逻辑漏洞）。每轮自动存新版本并列出改动摘要；改歪了一键退回上一版重来。</div>';
+      stageHtml += '<textarea id="coedit-chat-input" placeholder="例如：\n1. 第三节标题和下面内容脱节，请真正展开成本归零推演；\n2. 把 OPC 和万人公司的章节挨在一起顺一下过渡；\n3. 修正第一节软件溢价和推理成本的表述逻辑" style="width:100%;box-sizing:border-box;min-height:92px;border:1px solid #93c5fd;border-radius:7px;padding:8px 10px;font-size:12px;line-height:1.6;resize:vertical;font-family:inherit;background:#fff"></textarea>';
+      stageHtml += '<div style="display:flex;gap:6px;margin-top:8px;align-items:center">' +
+        '<select id="coedit-model-select" style="padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;background:#fff">' +
+        '<option value="claude-sonnet-5" selected>Sonnet 5（快改细节·省钱）</option>' +
+        '<option value="claude-opus-5-5">Opus 5.5（大调结构·深度重写）</option></select>' +
+        '<button id="btn-coedit-send" class="btn btn-primary" style="flex:1;font-size:12px;padding:7px 10px;font-weight:600" onclick="sendArticleChatRevise(' + pid + ',\'' + escapeJs(proj.article_file) + '\')">🚀 执行本轮修改</button></div>';
+      stageHtml += '<div id="coedit-status-box" style="display:none;margin-top:8px"></div>';
+      stageHtml += '<div id="coedit-versions-list" style="margin-top:10px;max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:6px"></div>';
       stageHtml += '</div>';
+      setTimeout(function() { loadArticleVersions(pid, proj.article_file); }, 80);
 
       // 4) 操作按钮
       stageHtml += '<div style="border:1px solid #e2e8f0;border-radius:10px;background:white;padding:14px;display:flex;flex-direction:column;gap:8px">';
@@ -8177,6 +8185,132 @@ async function applyPolishedSection() {
   document.getElementById('article-polish-drawer').style.display = 'none';
   document.getElementById('polish-result-box').style.display = 'none';
   if (statusEl) statusEl.innerHTML = '✅ <strong style="color:#7c3aed">局部自然润色已替换并落盘保存（' + (d.word_count || updated.length) + ' 字）</strong>';
+}
+
+/* ── Multi-turn Co-Editing Chat & Version History Time Machine ─── */
+window._coeditPollTimer = null;
+
+async function loadArticleVersions(pid, articleFile) {
+  var listEl = document.getElementById('coedit-versions-list');
+  var badgeEl = document.getElementById('coedit-ver-badge');
+  if (!listEl || !pid) return;
+  try {
+    var resp = await fetch('/api/article-versions?project_id=' + encodeURIComponent(pid) + '&file=' + encodeURIComponent(articleFile || ''));
+    var d = await resp.json();
+    var vers = (d && d.versions) || [];
+    if (badgeEl) badgeEl.textContent = vers.length ? ('当前 v' + vers[0].version_num + ' · 共 ' + vers.length + ' 版') : 'v1';
+    if (!vers.length) {
+      listEl.innerHTML = '<div style="font-size:11px;color:#94a3b8">暂无历史修订记录</div>';
+      return;
+    }
+    listEl.innerHTML = vers.map(function(v, idx) {
+      var isCurrent = idx === 0;
+      var srcBadge = v.source_type === 'initial' ? '📌 基线' : (v.source_type === 'manual' ? '✏️ 手改' : '🤖 对话精修');
+      var timeShort = String(v.created_at || '').replace('T', ' ').slice(5, 16);
+      var rollbackBtn = isCurrent
+        ? '<span style="font-size:10.5px;color:#059669;font-weight:700">● 当前生效</span>'
+        : '<button type="button" class="btn" style="font-size:10.5px;padding:2px 7px;color:#b45309;border-color:#fcd34d;background:#fffbeb" onclick="rollbackArticleVersion(' + pid + ',' + v.id + ',\'' + escapeJs(articleFile || '') + '\',' + v.version_num + ')">⏪ 退回 v' + v.version_num + ' 重改</button>';
+      return '<div style="padding:8px 10px;border-radius:8px;border:1px solid ' + (isCurrent ? '#93c5fd' : '#e2e8f0') + ';background:' + (isCurrent ? '#eff6ff' : '#fff') + '">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-bottom:3px">' +
+        '<span style="font-size:11.5px;font-weight:700;color:#0f172a">v' + v.version_num + ' · ' + srcBadge + ' <span style="font-weight:400;color:#64748b">(' + (v.word_count || 0) + '字 · ' + timeShort + ')</span></span>' +
+        rollbackBtn + '</div>' +
+        (v.user_instruction ? '<div style="font-size:11px;color:#1e40af;margin-bottom:3px"><strong>指令：</strong>' + _escFw(v.user_instruction) + '</div>' : '') +
+        (v.change_summary ? '<div style="font-size:11px;color:#334155;white-space:pre-line;line-height:1.45;background:#f8fafc;padding:4px 6px;border-radius:5px">' + _escFw(v.change_summary) + '</div>' : '') +
+        '</div>';
+    }).join('');
+  } catch (e) {
+    listEl.innerHTML = '<div style="font-size:11px;color:#dc2626">版本记录加载失败</div>';
+  }
+}
+
+async function sendArticleChatRevise(pid, articleFile) {
+  var inp = document.getElementById('coedit-chat-input');
+  var sel = document.getElementById('coedit-model-select');
+  var btn = document.getElementById('btn-coedit-send');
+  var st = document.getElementById('coedit-status-box');
+  var instruction = inp ? inp.value.trim() : '';
+  if (!instruction) { alert('请先输入你的修改意见'); if (inp) inp.focus(); return; }
+  var chosenModel = sel ? sel.value : 'claude-sonnet-5';
+
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在按指令修改...'; }
+  if (st) {
+    st.style.display = 'block';
+    st.innerHTML = '<div style="padding:8px 10px;border-radius:7px;background:#eff6ff;color:#1e40af;font-size:11.5px">⏳ ' + _escFw(chosenModel) + ' 正在结合前序对话执行修改（自动保存历史版本，随时可退回）...</div>';
+  }
+  try {
+    var resp = await fetch('/api/article-chat-revise', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ project_id: pid, file: articleFile, instruction: instruction, model: chosenModel })
+    });
+    var d = await resp.json();
+    if (!d.ok) throw new Error(d.error || '提交失败');
+    if (window._coeditPollTimer) clearInterval(window._coeditPollTimer);
+    window._coeditPollTimer = setInterval(async function() {
+      try {
+        var jr = await fetch('/api/job/' + d.job_id);
+        var job = await jr.json();
+        if (job.status === 'done') {
+          clearInterval(window._coeditPollTimer);
+          window._coeditPollTimer = null;
+          if (inp) inp.value = '';
+          if (btn) { btn.disabled = false; btn.textContent = '🚀 执行本轮修改'; }
+          // Refresh live article preview & versions list without losing scroll position
+          var artResp = await fetch('/api/article-detail?file=' + encodeURIComponent(articleFile));
+          var artData = await artResp.json();
+          var rawBody = artData.content || '';
+          if (rawBody.startsWith('---')) {
+            var fmEnd = rawBody.indexOf('---', 3);
+            if (fmEnd > 0) rawBody = rawBody.substring(fmEnd + 3).trim();
+          }
+          window._currentRawMd = rawBody;
+          var ed = document.getElementById('article-editor');
+          var ta = document.getElementById('article-md-textarea');
+          if (ed) ed.innerHTML = renderMarkdown(rawBody);
+          if (ta) ta.value = rawBody;
+          if (st) {
+            st.innerHTML = '<div style="padding:8px 10px;border-radius:7px;background:#ecfdf5;border:1px solid #6ee7b7;color:#065f46;font-size:11.5px;white-space:pre-line">' +
+              '<strong>✅ 已生成 v' + (job.version_num || '') + ' 本轮执行结果：</strong>\n' + _escFw(job.change_summary || '已完成修改') + '</div>';
+          }
+          loadArticleVersions(pid, articleFile);
+        } else if (job.status === 'error') {
+          clearInterval(window._coeditPollTimer);
+          window._coeditPollTimer = null;
+          if (btn) { btn.disabled = false; btn.textContent = '🚀 执行本轮修改'; }
+          if (st) st.innerHTML = '<div style="padding:8px 10px;border-radius:7px;background:#fef2f2;color:#b91c1c;font-size:11.5px">❌ 修改未生效（原稿完好无损）：' + _escFw(job.error || '未知错误') + '</div>';
+        }
+      } catch (pe) {}
+    }, 2500);
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = '🚀 执行本轮修改'; }
+    if (st) st.innerHTML = '<div style="padding:8px 10px;border-radius:7px;background:#fef2f2;color:#b91c1c;font-size:11.5px">❌ 请求失败：' + _escFw(e.message || e) + '</div>';
+  }
+}
+
+async function rollbackArticleVersion(pid, revId, articleFile, targetVerNum) {
+  if (!confirm('确认退回到历史版本 v' + targetVerNum + ' 吗？\n\n退回后：v' + targetVerNum + ' 之后改偏的版本将被丢弃，正文立即恢复为 v' + targetVerNum + '，你可以直接输入新的修改策略重新生成！')) return;
+  try {
+    var resp = await fetch('/api/article-rollback', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ project_id: pid, revision_id: revId, file: articleFile, discard_newer: true })
+    });
+    var d = await resp.json();
+    if (!d.ok) throw new Error(d.error || '回滚失败');
+    window._currentRawMd = d.content || '';
+    var ed = document.getElementById('article-editor');
+    var ta = document.getElementById('article-md-textarea');
+    var st = document.getElementById('coedit-status-box');
+    if (ed) ed.innerHTML = renderMarkdown(window._currentRawMd);
+    if (ta) ta.value = window._currentRawMd;
+    if (st) {
+      st.style.display = 'block';
+      st.innerHTML = '<div style="padding:8px 10px;border-radius:7px;background:#fffbeb;border:1px solid #fcd34d;color:#92400e;font-size:11.5px">⏪ 已退回到 <strong>v' + d.restored_version + '</strong>（后续不满意版本已清除），现在可以输入新策略重新改了！</div>';
+    }
+    loadArticleVersions(pid, articleFile);
+  } catch (e) {
+    alert('退回版本失败：' + (e.message || e));
+  }
 }
 
 // 页面初次加载时拉取一次框架提案数量，点亮左侧角标

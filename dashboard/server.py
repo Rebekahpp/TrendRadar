@@ -317,7 +317,7 @@ _LLM_PATHS = {
     "/api/generate-brief", "/api/generate-briefs-batch", "/api/translate",
     "/api/video/generate-script", "/api/video/script-from-article",
     "/api/fetch-page-text", "/api/repurpose", "/api/generate-comments",
-    "/api/scan-topics", "/api/competitors/scan", "/api/polish-section",
+    "/api/scan-topics", "/api/competitors/scan", "/api/polish-section", "/api/article-chat-revise",
 }
 
 def _rate_allow(client_id: str, path: str) -> bool:
@@ -710,6 +710,18 @@ def _init_workflow_db():
         created_at TEXT NOT NULL,
         FOREIGN KEY (project_id) REFERENCES projects(id)
     )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS article_revisions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        version_num INTEGER NOT NULL,
+        source_type TEXT NOT NULL DEFAULT 'chat',
+        user_instruction TEXT DEFAULT '',
+        change_summary TEXT DEFAULT '',
+        model_used TEXT DEFAULT '',
+        word_count INTEGER DEFAULT 0,
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""")
     # News briefs cache table
     conn.execute("""CREATE TABLE IF NOT EXISTS news_briefs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -841,6 +853,91 @@ def _update_project(pid: int, **kwargs):
     conn.close()
     # 使 list_analyses 缓存失效，确保下次请求拿到最新 stage
     _analyses_cache.clear()
+
+
+def _split_front_matter_raw(raw_text: str) -> tuple[str, str]:
+    if raw_text.startswith("---"):
+        end = raw_text.find("---", 3)
+        if end > 0:
+            return raw_text[:end + 3], raw_text[end + 3:].strip()
+    return "", raw_text.strip()
+
+
+def _ensure_initial_revision(project_id: int, fpath: str) -> None:
+    if not project_id or not fpath or not os.path.isfile(fpath):
+        return
+    conn = _workflow_conn()
+    try:
+        cnt = conn.execute("SELECT COUNT(*) FROM article_revisions WHERE project_id = ?", (project_id,)).fetchone()[0]
+        if cnt == 0:
+            with open(fpath, "r", encoding="utf-8") as f:
+                _, body = _split_front_matter_raw(f.read())
+            if body:
+                now = datetime.now().isoformat(timespec="seconds")
+                conn.execute(
+                    """INSERT INTO article_revisions
+                       (project_id, version_num, source_type, user_instruction, change_summary, model_used, word_count, content, created_at)
+                       VALUES (?, 1, 'initial', '初始成稿基线', '系统保存初始定稿快照（随时可一键退回此版）', 'baseline', ?, ?, ?)""",
+                    (project_id, len(body), body, now),
+                )
+                conn.commit()
+    finally:
+        conn.close()
+
+
+def _record_article_revision(
+    project_id: int,
+    content: str,
+    source_type: str = "chat",
+    user_instruction: str = "",
+    change_summary: str = "",
+    model_used: str = "",
+) -> int:
+    if not project_id or not content:
+        return 0
+    conn = _workflow_conn()
+    try:
+        max_v = conn.execute(
+            "SELECT COALESCE(MAX(version_num), 0) FROM article_revisions WHERE project_id = ?",
+            (project_id,),
+        ).fetchone()[0]
+        next_v = int(max_v) + 1
+        now = datetime.now().isoformat(timespec="seconds")
+        conn.execute(
+            """INSERT INTO article_revisions
+               (project_id, version_num, source_type, user_instruction, change_summary, model_used, word_count, content, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (project_id, next_v, source_type, user_instruction, change_summary, model_used, len(content), content, now),
+        )
+        conn.commit()
+        return next_v
+    finally:
+        conn.close()
+
+
+def _get_article_versions_payload(params: dict) -> dict:
+    pid_raw = (params.get("project_id") or [""])[0]
+    fpath = (params.get("file") or [""])[0]
+    if not pid_raw:
+        return {"ok": False, "versions": []}
+    pid = int(pid_raw)
+    if fpath:
+        real_f = fpath if os.path.isabs(fpath) else os.path.join(CE_ROOT, fpath)
+        real_f = os.path.realpath(real_f)
+        if _is_safe_detail_path(real_f) and os.path.isfile(real_f):
+            _ensure_initial_revision(pid, real_f)
+    conn = _workflow_conn()
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            """SELECT id, project_id, version_num, source_type, user_instruction, change_summary,
+                      model_used, word_count, created_at
+               FROM article_revisions WHERE project_id = ? ORDER BY version_num DESC LIMIT 30""",
+            (pid,),
+        ).fetchall()
+        return {"ok": True, "versions": [dict(r) for r in rows]}
+    finally:
+        conn.close()
 
 
 def _add_project_event(pid: int, event_type: str, detail: str = ""):
@@ -2928,6 +3025,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._save_article_content(body)
         elif path == "/api/polish-section":
             self._polish_article_section(body)
+        elif path == "/api/article-chat-revise":
+            self._article_chat_revise(body)
+        elif path == "/api/article-rollback":
+            self._article_rollback_version(body)
         elif path == "/api/login":
             self._handle_login(body)
         elif path == "/api/logout":
@@ -3038,9 +3139,28 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     fm_text = re.sub(r"word_count:\s*\d+", f"word_count: {len(new_body)}", fm_text)
                     front_matter = f"---{fm_text}---\n\n"
 
+            if project_id:
+                try:
+                    _ensure_initial_revision(int(project_id), fpath)
+                except Exception:
+                    pass
+
             cleaned_body = str(new_body).strip() + "\n"
             with open(fpath, "w", encoding="utf-8") as f:
                 f.write(front_matter + cleaned_body)
+
+            if project_id:
+                try:
+                    _record_article_revision(
+                        int(project_id),
+                        cleaned_body.strip(),
+                        source_type=str(body.get("source_type") or "manual"),
+                        user_instruction=str(body.get("note") or "手动编辑 / 局部润色保存"),
+                        change_summary="人工直接编辑或局部润色落盘保存",
+                        model_used="human",
+                    )
+                except Exception:
+                    pass
 
             # Extract H1 title if updated
             m_h1 = re.search(r"^#\s+(.+)$", cleaned_body, re.M)
@@ -3138,6 +3258,212 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._json({"ok": True, "polished": polished, "model": model})
         except Exception as e:
             self._json({"ok": False, "error": _safe_err(e)})
+
+    def _article_chat_revise(self, body):
+        """Multi-turn conversational co-editing with per-round change summary & version snapshotting."""
+        project_id = int(body.get("project_id") or 0)
+        article_file = (body.get("file") or "").strip()
+        instruction = (body.get("instruction") or "").strip()
+        req_model = (body.get("model") or "").strip()
+
+        if not project_id or not article_file or not instruction:
+            self._json({"ok": False, "error": "project_id, file, and instruction required"})
+            return
+
+        fpath = article_file if os.path.isabs(article_file) else os.path.join(CE_ROOT, article_file)
+        fpath = os.path.realpath(fpath)
+        if not _is_safe_detail_path(fpath) or not fpath.endswith(".md") or not os.path.isfile(fpath):
+            self._json({"ok": False, "error": "article file not found or access denied"})
+            return
+
+        _ensure_initial_revision(project_id, fpath)
+
+        job_id = f"chatrev_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        _running_jobs[job_id] = {"status": "running", "type": "article_chat_revise", "project_id": project_id}
+
+        def _worker():
+            try:
+                from openai import OpenAI
+                from article.multi_model import (
+                    GW_MODEL_BULK,
+                    GW_MODEL_WRITER,
+                    _is_thinking_model,
+                    create_chat_completion,
+                    resolve_gateway_credentials,
+                )
+
+                with open(fpath, "r", encoding="utf-8") as f:
+                    raw_disk = f.read()
+                fm_block, cur_body = _split_front_matter_raw(raw_disk)
+
+                # Load recent revision dialogue history so multi-turn instructions have memory
+                conn = _workflow_conn()
+                conn.row_factory = sqlite3.Row
+                hist_rows = conn.execute(
+                    """SELECT version_num, user_instruction, change_summary
+                       FROM article_revisions WHERE project_id = ? ORDER BY version_num DESC LIMIT 5""",
+                    (project_id,),
+                ).fetchall()
+                conn.close()
+                hist_lines = []
+                for hr in reversed(hist_rows):
+                    if hr["user_instruction"]:
+                        hist_lines.append(f"- v{hr['version_num']} 用户指令：{hr['user_instruction']}\n  执行摘要：{hr['change_summary']}")
+                hist_str = "\n".join(hist_lines) if hist_lines else "（当前为第一轮对话修改）"
+
+                model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
+                api_key, api_base = resolve_gateway_credentials(model)
+                if not api_key:
+                    raise RuntimeError("写作模型密钥未配置")
+
+                prompt = (
+                    "你正在人审工作台与文章主创进行【多轮共创改稿】。\n"
+                    "主创可能会同时指出标题是否贴切、章节前后顺序调整、逻辑漏洞修正、某段语气润色等多个细节。\n\n"
+                    f"【此前轮次的修改记录（供保持上下文一致性）】：\n{hist_str}\n\n"
+                    f"【本轮主创的具体修改指令（必须逐条落实）】：\n{instruction}\n\n"
+                    f"【当前最新文章 Markdown 全文】：\n{cur_body}\n\n"
+                    "要求：\n"
+                    "1. 严格按主创指令修改对应章节、标题、顺序或细节；主创没要求改动的好段落与已嵌入的配图链接 `![...](...)` 原样保留，不要无故删图或破坏表格；\n"
+                    "2. 区间符号统一用全角 `～`（不要用半角 `~` 以免触发删除线），严禁编造未核实的数据；\n"
+                    "3. 严格输出纯 JSON（不要加 markdown 代码块包裹）：\n"
+                    "{\n"
+                    '  "change_summary": ["1. 具体改了哪里及怎么改的", "2. ..."],\n'
+                    '  "content": "# 标题\\n\\n完整修改后的 Markdown 正文"\n'
+                    "}"
+                )
+
+                client = OpenAI(api_key=api_key, base_url=api_base, timeout=210.0)
+                max_tok = 28000 if _is_thinking_model(model) else 8000
+                resp = create_chat_completion(
+                    client,
+                    model=model,
+                    messages=[
+                        {"role": "system", "content": "你是严谨老辣的中文科技商业执行主编，严格输出合法 JSON。"},
+                        {"role": "user", "content": prompt},
+                    ],
+                    max_tokens=max_tok,
+                    temperature=0.6,
+                )
+                raw_out = (resp.choices[0].message.content or "").strip()
+                raw_out = re.sub(r"^```(?:json)?\s*", "", raw_out)
+                raw_out = re.sub(r"\s*```$", "", raw_out)
+
+                new_md = ""
+                summary_list = []
+                try:
+                    parsed = json.loads(raw_out)
+                    new_md = (parsed.get("content") or "").strip()
+                    summary_list = parsed.get("change_summary") or []
+                except Exception:
+                    # Fallback if model output raw markdown directly
+                    if raw_out.startswith("#") and len(raw_out) > 800:
+                        new_md = raw_out
+                        summary_list = ["已按指令完成全文更新"]
+                    else:
+                        raise RuntimeError("模型返回格式无法解析，原版本未改动，请重试或换模型")
+
+                if len(new_md) < 500:
+                    raise RuntimeError("生成的修订稿过短，已自动拦截保护原稿")
+
+                new_md = re.sub(r"(?<=[0-9A-Za-z%一-鿿])\s*~\s*(?=[0-9A-Za-z%一-鿿])", "～", new_md)
+                summary_str = "\n".join(str(x) for x in summary_list) if isinstance(summary_list, list) else str(summary_list)
+
+                out_fm = ""
+                if fm_block:
+                    fm_inner = re.sub(r"word_count:\s*\d+", f"word_count: {len(new_md)}", fm_block[3:-3])
+                    out_fm = f"---{fm_inner}---\n\n"
+                with open(fpath, "w", encoding="utf-8") as wf:
+                    wf.write(out_fm + new_md + "\n")
+
+                m_h1 = re.search(r"^#\s+(.+)$", new_md, re.M)
+                if m_h1:
+                    _update_project(project_id, article_title=m_h1.group(1).strip())
+
+                ver_num = _record_article_revision(
+                    project_id=project_id,
+                    content=new_md,
+                    source_type="chat",
+                    user_instruction=instruction,
+                    change_summary=summary_str or "已完成本轮对话修改",
+                    model_used=model,
+                )
+                _running_jobs[job_id] = {
+                    "status": "done",
+                    "type": "article_chat_revise",
+                    "version_num": ver_num,
+                    "change_summary": summary_str,
+                    "word_count": len(new_md),
+                    "model": model,
+                }
+            except Exception as exc:
+                _running_jobs[job_id] = {
+                    "status": "error",
+                    "type": "article_chat_revise",
+                    "error": _safe_err(exc),
+                }
+
+        threading.Thread(target=_worker, daemon=True).start()
+        self._json({"ok": True, "job_id": job_id, "status": "running"})
+
+    def _article_rollback_version(self, body):
+        """Roll back article on disk to a chosen historical revision (optionally discarding newer bad versions)."""
+        project_id = int(body.get("project_id") or 0)
+        revision_id = int(body.get("revision_id") or 0)
+        article_file = (body.get("file") or "").strip()
+        discard_newer = bool(body.get("discard_newer", True))
+
+        if not project_id or not revision_id or not article_file:
+            self._json({"ok": False, "error": "project_id, revision_id, and file required"})
+            return
+
+        fpath = article_file if os.path.isabs(article_file) else os.path.join(CE_ROOT, article_file)
+        fpath = os.path.realpath(fpath)
+        if not _is_safe_detail_path(fpath) or not fpath.endswith(".md") or not os.path.isfile(fpath):
+            self._json({"ok": False, "error": "article file not found or access denied"})
+            return
+
+        conn = _workflow_conn()
+        conn.row_factory = sqlite3.Row
+        try:
+            target = conn.execute(
+                "SELECT * FROM article_revisions WHERE id = ? AND project_id = ?",
+                (revision_id, project_id),
+            ).fetchone()
+            if not target:
+                self._json({"ok": False, "error": "未找到该历史版本"})
+                return
+
+            restored_body = target["content"]
+            target_vnum = int(target["version_num"])
+
+            with open(fpath, "r", encoding="utf-8") as rf:
+                fm_block, _ = _split_front_matter_raw(rf.read())
+            out_fm = ""
+            if fm_block:
+                fm_inner = re.sub(r"word_count:\s*\d+", f"word_count: {len(restored_body)}", fm_block[3:-3])
+                out_fm = f"---{fm_inner}---\n\n"
+            with open(fpath, "w", encoding="utf-8") as wf:
+                wf.write(out_fm + restored_body.strip() + "\n")
+
+            if discard_newer:
+                conn.execute(
+                    "DELETE FROM article_revisions WHERE project_id = ? AND version_num > ?",
+                    (project_id, target_vnum),
+                )
+                conn.commit()
+
+            m_h1 = re.search(r"^#\s+(.+)$", restored_body, re.M)
+            if m_h1:
+                _update_project(project_id, article_title=m_h1.group(1).strip())
+
+            self._json({
+                "ok": True,
+                "restored_version": target_vnum,
+                "word_count": len(restored_body),
+                "content": restored_body,
+            })
+        finally:
+            conn.close()
 
     def _handle_login(self, body):
         """Cookie session login (Stage 2.5)."""
@@ -4603,6 +4929,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             "/api/curated-links": lambda: _get_curated_links_payload(params),
             "/api/frameworks": lambda: _get_frameworks_payload(params),
             "/api/framework-proposals": lambda: _get_framework_proposals_payload(),
+            "/api/article-versions": lambda: _get_article_versions_payload(params),
             "/api/video/scripts": lambda: _list_video_scripts(),
             "/api/projects": lambda: _list_projects(params.get("stage", [""])[0]),
             "/api/engagement": lambda: _get_engagement(date, params.get("item_id", [None])[0]),
