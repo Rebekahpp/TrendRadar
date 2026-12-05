@@ -7518,16 +7518,17 @@ function _paintFrameworkProposalsView(data) {
   var topMatches = (data && data.top_framework_matches) || [];
 
   var html = '';
+  var libSize = (data && data.library_size) || 112;
   // Top control header
   html += '<div style="background:#fff;border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-bottom:16px">';
   html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap">';
-  html += '<div><h3 style="margin:0;font-size:18px;display:flex;align-items:center;gap:8px">🧩 跨资讯原创框架提案 <span style="font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:#eff6ff;color:#1d4ed8">108 框架库 · 9 大类</span></h3>';
-  html += '<div style="font-size:12px;color:var(--text-muted);margin-top:6px">先跨多日热榜 / 21 路 RSS / 竞品公众号 / 精选群投喂做结构共振，再提炼反常识论点、可复用工具与批量样本计划，让你先选骨头、注入一线体感再开写。</div></div>';
+  html += '<div><h3 style="margin:0;font-size:18px;display:flex;align-items:center;gap:8px">🧩 跨资讯原创框架提案 <span style="font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:#eff6ff;color:#1d4ed8">' + libSize + ' 框架库 · 四层递进架构</span></h3>';
+  html += '<div style="font-size:12px;color:var(--text-muted);margin-top:6px">遵循「基础数据与物理底线 → 正反双律张力 → 终局极限推导 → 显式约束条件总表」四层深度，先选骨头、注入一线体感再开写。</div></div>';
   html += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
   html += '<select id="fw-days-select" style="padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;background:#fff">' +
     '<option value="7">近 7 天</option><option value="14" selected>近 14 天</option><option value="30">近 30 天</option></select>';
   html += '<button id="fw-regen-btn" class="btn btn-primary" style="font-size:12px;padding:7px 14px" onclick="regenerateFrameworkProposals()">✨ 重新扫描提炼 5 份提案</button>';
-  html += '<button class="btn" style="font-size:12px;padding:7px 12px" onclick="toggleFrameworkLibraryDrawer()">📚 ' + (window._fwDrawerOpen ? '收起' : '浏览') + ' 108 框架库</button>';
+  html += '<button class="btn" style="font-size:12px;padding:7px 12px" onclick="toggleFrameworkLibraryDrawer()">📚 ' + (window._fwDrawerOpen ? '收起' : '浏览') + ' ' + libSize + ' 框架库</button>';
   html += '</div></div>';
 
   // Run metadata strip
@@ -7600,6 +7601,22 @@ function _paintFrameworkProposalsView(data) {
       html += '<div style="padding:12px 14px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;margin-bottom:12px">';
       html += '<div style="font-size:12px;font-weight:700;color:#166534;margin-bottom:5px">📊 支撑论据：批量样本表与配图计划</div>';
       html += '<div style="font-size:13px;line-height:1.65;color:#14532d">' + _escFw(p.sample_dataset_plan || '') + '</div></div>';
+
+      // Endgame deduction & Explicit boundary conditions (if present)
+      if (p.endgame_deduction || p.boundary_conditions) {
+        html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:12px">';
+        if (p.endgame_deduction) {
+          html += '<div style="padding:12px 14px;border-radius:10px;background:#f5f3ff;border:1px solid #ddd6fe">' +
+            '<div style="font-size:12px;font-weight:700;color:#5b21b6;margin-bottom:5px">🔭 进一步推导与终局思想实验</div>' +
+            '<div style="font-size:13px;line-height:1.6;color:#3b0764">' + _escFw(p.endgame_deduction) + '</div></div>';
+        }
+        if (p.boundary_conditions) {
+          html += '<div style="padding:12px 14px;border-radius:10px;background:#fff1f2;border:1px solid #fecdd3">' +
+            '<div style="font-size:12px;font-weight:700;color:#9f1239;margin-bottom:5px">⚖️ 显式约束条件与适用边界（条条框框）</div>' +
+            '<div style="font-size:13px;line-height:1.6;color:#4c0519">' + _escFw(p.boundary_conditions) + '</div></div>';
+        }
+        html += '</div>';
+      }
 
       // Section outline
       if (outline.length) {
@@ -7769,10 +7786,12 @@ async function launchProposalWriting(idx) {
     '【原创框架名】' + (p.framework_name || '') + '（引用框架：' + (p.source_framework_ids || []).join(', ') + '）',
     '【核心反常识论点】' + (p.contrarian_thesis || ''),
     '【可复用分析工具/判据】' + (p.reusable_tool || ''),
+    (p.endgame_deduction ? '【进一步推导与终局思想实验】' + p.endgame_deduction : ''),
+    (p.boundary_conditions ? '【显式约束条件与适用边界】' + p.boundary_conditions : ''),
     '【时事钩子】' + (p.news_hook || ''),
     '【批量样本与配图计划】' + (p.sample_dataset_plan || ''),
     '【建议展开提纲】\n' + (p.section_outline || []).join('\n')
-  ];
+  ].filter(Boolean);
   if (userNote) {
     ctxParts.unshift('【主创一线真实视角/案例（最高优先级，必须贯穿全文论证）】\n' + userNote);
   }
