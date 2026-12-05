@@ -2058,6 +2058,23 @@ def _auto_revise_article(article_file: str, review_file: str, project_id: int, t
     print(f"[Auto-Revise] Started for: {topic[:40]} (project {project_id})")
 
 
+def _get_curated_links_payload(params=None) -> dict:
+    """Return recent curated group links and top discovered WeChat/web sources."""
+    try:
+        from article.curated_ingest import get_curated_account_stats, list_curated_links
+        limit = 30
+        if params and params.get("limit"):
+            try:
+                limit = max(1, min(100, int(params["limit"][0])))
+            except Exception:
+                limit = 30
+        items = list_curated_links(limit=limit)
+        accounts = get_curated_account_stats(limit=20)
+        return {"ok": True, "items": items, "accounts": accounts, "total": len(items)}
+    except Exception as e:
+        return {"ok": False, "items": [], "accounts": [], "error": _safe_err(e)}
+
+
 def _list_video_scripts():
     try:
         from article.video_workbench import list_scripts
@@ -2875,12 +2892,46 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._fetch_page_texts_batch(body)
         elif path == "/api/article-structure":
             self._analyze_article_structure(body)
+        elif path == "/api/curated-links":
+            self._ingest_curated_links(body)
         elif path == "/api/login":
             self._handle_login(body)
         elif path == "/api/logout":
             self._handle_logout(body)
         else:
             self.send_error(404)
+
+    def _ingest_curated_links(self, body):
+        """Ingest one or more curated URLs (or pasted WeChat group chat text)."""
+        raw_text = (body.get("text") or body.get("url") or "").strip()
+        urls = body.get("urls")
+        user_note = (body.get("note") or body.get("user_note") or "").strip()
+        group_name = (body.get("group_name") or "AI精选群").strip() or "AI精选群"
+        summarize = bool(body.get("summarize", True))
+
+        if not raw_text and not urls:
+            self._json({"ok": False, "error": "请粘贴至少一条 http/https 链接"})
+            return
+
+        try:
+            from article.curated_ingest import ingest_curated_input
+            payload = urls if isinstance(urls, list) and urls else raw_text
+            result = ingest_curated_input(
+                text_or_urls=payload,
+                user_note=user_note,
+                group_name=group_name,
+                summarize=summarize,
+            )
+            # Also cache brief into workflow.db so UI cards display it right away
+            for it in result.get("items", []):
+                if it.get("status") == "imported" and it.get("title") and it.get("summary"):
+                    try:
+                        _save_brief(it["title"], it["summary"], it.get("url", ""), it.get("summary_model", "curated"))
+                    except Exception:
+                        pass
+            self._json(result)
+        except Exception as e:
+            self._json({"ok": False, "error": _safe_err(e)})
 
     def _handle_login(self, body):
         """Cookie session login (Stage 2.5)."""
@@ -4343,6 +4394,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             "/api/competitors/scan-status": lambda: _competitors_scan_status(),
             "/api/recommendations": lambda: _get_recommendations(),
             "/api/pending-approvals": lambda: _pending_approvals_payload(),
+            "/api/curated-links": lambda: _get_curated_links_payload(params),
             "/api/video/scripts": lambda: _list_video_scripts(),
             "/api/projects": lambda: _list_projects(params.get("stage", [""])[0]),
             "/api/engagement": lambda: _get_engagement(date, params.get("item_id", [None])[0]),

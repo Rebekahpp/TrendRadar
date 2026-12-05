@@ -1646,6 +1646,7 @@ button { font-family: inherit; }
             <span class="search-icon">&#128269;</span>
             <input type="text" id="search" placeholder="搜索关键词...">
           </div>
+          <button class="btn btn-primary" id="curated-ingest-btn" onclick="openCuratedModal()">+ 投喂链接</button>
           <button class="btn" onclick="loadAll()">&#8635; 刷新</button>
         </div>
       </div>
@@ -7273,6 +7274,162 @@ document.getElementById('search').addEventListener('input', async function(e) {
 })();
 updateNavVisibility();
 setInterval(loadAll, 5 * 60 * 1000);
+</script>
+<!-- 精选群链接投喂弹窗 -->
+<div id="curated-modal" style="display:none;position:fixed;inset:0;z-index:1000;background:rgba(15,23,42,0.45);align-items:center;justify-content:center;padding:16px">
+  <div style="background:#fff;border-radius:14px;width:min(740px,96vw);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(15,23,42,0.22);overflow:hidden">
+    <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
+      <div>
+        <div style="font-size:16px;font-weight:700;color:var(--text)">📥 精选群链接投喂入库</div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:2px">粘贴微信群里的公众号或网页链接（支持一次粘多条或整段聊天记录），自动抓正文、提炼视角并高权重写入选题池</div>
+      </div>
+      <button class="btn" style="padding:4px 10px" onclick="closeCuratedModal()">✕</button>
+    </div>
+    <div style="padding:16px 20px;overflow-y:auto;flex:1">
+      <div style="margin-bottom:10px">
+        <textarea id="curated-input" rows="4" placeholder="粘贴 1 条或多条链接（例如 https://mp.weixin.qq.com/s/... 或任意网页文章链接），也可直接粘贴带点评的群聊记录..." style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:13px;font-family:inherit;resize:vertical"></textarea>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+        <input id="curated-note" type="text" placeholder="补充群主/主创的核心视角或你的点评（可选）" style="flex:1;min-width:220px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-size:13px;font-family:inherit">
+        <button class="btn btn-primary" id="curated-submit-btn" onclick="submitCuratedLinks()">抓取并入库</button>
+      </div>
+      <div id="curated-result" style="margin-bottom:14px"></div>
+      <div id="curated-accounts" style="margin-bottom:12px"></div>
+      <div style="font-size:12px;font-weight:600;color:var(--text-secondary);margin-bottom:8px">最近投喂记录</div>
+      <div id="curated-list" style="display:flex;flex-direction:column;gap:8px"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+function openCuratedModal(){
+  var m = document.getElementById('curated-modal');
+  if(!m) return;
+  m.style.display = 'flex';
+  loadCuratedLinks();
+}
+function closeCuratedModal(){
+  var m = document.getElementById('curated-modal');
+  if(m) m.style.display = 'none';
+}
+document.getElementById('curated-modal').addEventListener('click', function(ev){
+  if(ev.target === this) closeCuratedModal();
+});
+function _escCurated(s){
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+async function loadCuratedLinks(){
+  var listEl = document.getElementById('curated-list');
+  var accEl = document.getElementById('curated-accounts');
+  if(!listEl) return;
+  listEl.innerHTML = '<div style="font-size:12px;color:var(--text-muted)">加载中...</div>';
+  try {
+    var data = await fetchJSON('/api/curated-links?limit=20');
+    var accounts = data.accounts || [];
+    if(accounts.length){
+      accEl.innerHTML = '<div style="font-size:12px;color:var(--text-secondary);margin-bottom:4px">高频发现来源（可订阅到 WeWe-RSS）：</div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
+        accounts.slice(0, 12).map(function(a){
+          var tag = a.channel_type === 'wechat_oa' ? '公众号·' : '';
+          return '<span style="font-size:11px;padding:2px 8px;border-radius:99px;background:#eff6ff;color:#1d4ed8">' +
+            _escCurated(tag + a.source_name) + ' (' + a.article_count + ')</span>';
+        }).join('') + '</div>';
+    } else {
+      accEl.innerHTML = '';
+    }
+    var items = data.items || [];
+    window._curatedItems = items;
+    if(!items.length){
+      listEl.innerHTML = '<div style="font-size:12px;color:var(--text-muted);padding:12px;background:var(--bg);border-radius:8px">还没有投喂记录，粘贴第一条高质量群链接试试看。</div>';
+      return;
+    }
+    listEl.innerHTML = items.map(function(it, idx){
+      var badge = it.channel_type === 'wechat_oa' ? '公众号' : '网页';
+      var noteHtml = it.user_note ? '<div style="font-size:12px;color:#0f766e;margin-top:4px">💡 备注视角：' + _escCurated(it.user_note) + '</div>' : '';
+      var angleHtml = it.angle_suggestion ? '<div style="font-size:12px;color:#4338ca;margin-top:4px">🎯 建议切角：' + _escCurated(it.angle_suggestion) + '</div>' : '';
+      return '<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:#fafafa">' +
+        '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">' +
+          '<a href="' + _escCurated(it.url) + '" target="_blank" style="font-weight:600;font-size:13px;color:var(--text)">' + _escCurated(it.title) + '</a>' +
+          '<span style="font-size:11px;white-space:nowrap;padding:1px 7px;border-radius:99px;background:#e2e8f0;color:#334155">' + badge + ' · ' + _escCurated(it.source_name) + '</span>' +
+        '</div>' +
+        (it.summary ? '<div style="font-size:12px;color:var(--text-secondary);margin-top:5px;line-height:1.5">' + _escCurated(it.summary) + '</div>' : '') +
+        noteHtml + angleHtml +
+        '<div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px">' +
+          '<span style="font-size:11px;color:var(--text-muted)">' + _escCurated(it.publish_date || '') + ' · 正文 ' + (it.content_length || 0) + ' 字</span>' +
+          '<button class="btn" style="font-size:11px;padding:3px 9px" onclick="analyzeCuratedByIdx(' + idx + ')">⚡ 一键三模型分析</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  } catch(e){
+    listEl.innerHTML = '<div style="font-size:12px;color:#dc2626">加载失败: ' + _escCurated(e.message || e) + '</div>';
+  }
+}
+async function submitCuratedLinks(){
+  var input = document.getElementById('curated-input');
+  var note = document.getElementById('curated-note');
+  var btn = document.getElementById('curated-submit-btn');
+  var resEl = document.getElementById('curated-result');
+  var text = (input.value || '').trim();
+  if(!text){ resEl.innerHTML = '<div style="color:#dc2626;font-size:12px">请先粘贴链接</div>'; return; }
+  btn.disabled = true;
+  btn.textContent = '抓取并提炼中...';
+  resEl.innerHTML = '<div style="font-size:12px;color:var(--text-muted)">正在抓取正文并提炼核心视角，请稍候...</div>';
+  try {
+    var resp = await fetch('/api/curated-links', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text: text, note: (note.value || '').trim()})
+    });
+    var data = await resp.json();
+    if(!data.ok){
+      resEl.innerHTML = '<div style="color:#dc2626;font-size:12px;padding:8px 10px;background:#fef2f2;border-radius:8px">入库失败：' + _escCurated(data.error || '未知错误') + '</div>';
+    } else {
+      resEl.innerHTML = '<div style="color:#15803d;font-size:12px;padding:8px 10px;background:#f0fdf4;border-radius:8px">' +
+        '完成：识别 ' + data.total_urls + ' 条链接 · 新增入库 <b>' + data.imported + '</b> 条 · 重复 ' + data.duplicates + ' 条' +
+        (data.failed ? ' · 失败 <span style="color:#dc2626">' + data.failed + '</span> 条' : '') +
+      '</div>';
+      if(data.imported > 0){
+        input.value = '';
+        note.value = '';
+      }
+      loadCuratedLinks();
+    }
+  } catch(e){
+    resEl.innerHTML = '<div style="color:#dc2626;font-size:12px">请求出错：' + _escCurated(e.message || e) + '</div>';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '抓取并入库';
+  }
+}
+function analyzeCuratedByIdx(idx){
+  var it = (window._curatedItems || [])[idx];
+  if(!it) return;
+  var ctx = (it.summary || '') +
+    (it.user_note ? '\n群主/主创视角：' + it.user_note : '') +
+    (it.angle_suggestion ? '\n建议切入角度：' + it.angle_suggestion : '') +
+    (it.url ? '\n原文链接：' + it.url : '');
+  analyzeCuratedItem(it.title || '', ctx);
+}
+async function analyzeCuratedItem(topic, context){
+  if(!topic) return;
+  try {
+    var resp = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({topic: topic, context: context || ''})
+    });
+    var data = await resp.json();
+    if(data.job_id){
+      closeCuratedModal();
+      alert('已启动三模型分析（Opus 5.5 + GPT-6.2-sol + Qwen4），完成后会推送飞书卡片，可在「内容生产线」查看进度。');
+      if(typeof loadAIAnalysis === 'function') loadAIAnalysis();
+    } else {
+      alert('启动失败：' + (data.error || '未知错误'));
+    }
+  } catch(e){
+    alert('请求失败：' + (e.message || e));
+  }
+}
 </script>
 </body>
 </html>
