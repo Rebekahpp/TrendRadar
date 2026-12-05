@@ -24,12 +24,19 @@ cp /opt/ai-radar/build-stage2.17/Dockerfile.dashboard '${BUILD_DIR}/Dockerfile.d
 echo "==> [2/4] Syncing dashboard & content-engine code"
 rsync -az --delete --exclude '__pycache__' --exclude '*.pyc' -e "$SSH_CMD" \
   "${TR_ROOT}/dashboard/" "${HOST}:${BUILD_DIR}/dashboard/"
-for mod in article brain core; do
+for mod in article brain core config; do
   rsync -az --delete --exclude '__pycache__' --exclude '*.pyc' -e "$SSH_CMD" \
     "${CE_ROOT}/${mod}/" "${HOST}:${BUILD_DIR}/content-engine/${mod}/"
 done
 scp -i "$SSH_KEY" -o ConnectTimeout=10 -o BatchMode=yes \
   "${CE_ROOT}/config.example.yaml" "${HOST}:${BUILD_DIR}/content-engine/config.example.yaml"
+
+# Ensure remote Dockerfile copies content-engine/config/ (for framework_library.json)
+ssh -i "$SSH_KEY" -o ConnectTimeout=10 -o BatchMode=yes "$HOST" "
+if ! grep -q 'content-engine/config/' '${BUILD_DIR}/Dockerfile.dashboard'; then
+  sed -i 's|COPY content-engine/core/ ./content-engine/core/|COPY content-engine/core/ ./content-engine/core/\nCOPY content-engine/config/ ./content-engine/config/|' '${BUILD_DIR}/Dockerfile.dashboard'
+fi
+"
 
 echo "==> [3/4] Building ai-radar:${TAG} and recreating container"
 ssh -i "$SSH_KEY" -o ConnectTimeout=10 -o BatchMode=yes "$HOST" "

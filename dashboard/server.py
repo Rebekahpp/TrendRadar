@@ -2075,6 +2075,32 @@ def _get_curated_links_payload(params=None) -> dict:
         return {"ok": False, "items": [], "accounts": [], "error": _safe_err(e)}
 
 
+def _get_frameworks_payload(params=None) -> dict:
+    """Return the 100+ structural framework feature library."""
+    try:
+        from article.framework_engine import load_framework_library
+        lib = load_framework_library()
+        cat = (params or {}).get("category", [""])[0].strip()
+        if cat:
+            lib = dict(lib)
+            lib["frameworks"] = [
+                f for f in lib.get("frameworks", [])
+                if cat in f.get("category", "") or cat in f.get("name", "")
+            ]
+        return {"ok": True, **lib}
+    except Exception as e:
+        return {"ok": False, "frameworks": [], "error": _safe_err(e)}
+
+
+def _get_framework_proposals_payload() -> dict:
+    """Return latest generated cross-news framework proposals."""
+    try:
+        from article.framework_engine import get_latest_framework_proposals
+        return {"ok": True, **get_latest_framework_proposals()}
+    except Exception as e:
+        return {"ok": False, "proposals": [], "error": _safe_err(e)}
+
+
 def _list_video_scripts():
     try:
         from article.video_workbench import list_scripts
@@ -2894,6 +2920,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._analyze_article_structure(body)
         elif path == "/api/curated-links":
             self._ingest_curated_links(body)
+        elif path == "/api/framework-proposals":
+            self._generate_framework_proposals_api(body)
         elif path == "/api/login":
             self._handle_login(body)
         elif path == "/api/logout":
@@ -2930,6 +2958,18 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     except Exception:
                         pass
             self._json(result)
+        except Exception as e:
+            self._json({"ok": False, "error": _safe_err(e)})
+
+    def _generate_framework_proposals_api(self, body):
+        """Generate cross-day original framework proposals across the 108-framework library."""
+        days = int(body.get("days") or 14)
+        count = max(1, min(10, int(body.get("count") or 5)))
+        use_llm = bool(body.get("use_llm", True))
+        try:
+            from article.framework_engine import generate_framework_proposals
+            res = generate_framework_proposals(days=days, count=count, use_llm=use_llm, save=True)
+            self._json({"ok": True, **res})
         except Exception as e:
             self._json({"ok": False, "error": _safe_err(e)})
 
@@ -4395,6 +4435,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             "/api/recommendations": lambda: _get_recommendations(),
             "/api/pending-approvals": lambda: _pending_approvals_payload(),
             "/api/curated-links": lambda: _get_curated_links_payload(params),
+            "/api/frameworks": lambda: _get_frameworks_payload(params),
+            "/api/framework-proposals": lambda: _get_framework_proposals_payload(),
             "/api/video/scripts": lambda: _list_video_scripts(),
             "/api/projects": lambda: _list_projects(params.get("stage", [""])[0]),
             "/api/engagement": lambda: _get_engagement(date, params.get("item_id", [None])[0]),
