@@ -132,9 +132,10 @@ button { font-family: inherit; }
   z-index: 10;
   display: flex;
   flex-direction: column;
+  transition: transform 0.2s ease;
 }
 .sidebar-logo {
-  padding: 14px 14px 12px;
+  padding: 14px 12px 12px 14px;
   border-bottom: 1px solid var(--border-light);
 }
 .sidebar-logo h1 {
@@ -144,6 +145,70 @@ button { font-family: inherit; }
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.sidebar-collapse-btn {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.sidebar-collapse-btn:hover {
+  background: var(--bg);
+  color: var(--text);
+  border-color: var(--border);
+}
+#ar-sidebar-expand {
+  display: none;
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  z-index: 25;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-card, #fff);
+  color: var(--text-secondary, #475569);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+#ar-sidebar-expand:hover {
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+}
+@media (min-width: 769px) {
+  body.sidebar-collapsed .sidebar {
+    transform: translateX(-100%);
+  }
+  body.sidebar-collapsed .main {
+    margin-left: 0;
+  }
+  body.sidebar-collapsed .main-scroll .header {
+    padding-left: 44px;
+  }
+  body.sidebar-collapsed #ar-sidebar-expand {
+    display: inline-flex;
+  }
+}
+@media (max-width: 768px) {
+  .sidebar-collapse-btn,
+  #ar-sidebar-expand {
+    display: none !important;
+  }
 }
 .sidebar-logo h1 .logo-icon {
   width: 22px; height: 22px;
@@ -223,6 +288,7 @@ button { font-family: inherit; }
   flex-direction: column;
   min-height: 100vh;
   min-width: 0;
+  transition: margin-left 0.2s ease;
   overflow-x: hidden;
 }
 .main-scroll {
@@ -1449,13 +1515,52 @@ button { font-family: inherit; }
       t = t.parentElement;
     }
   });
+  // 桌面端侧边栏收起/展开（记忆到 localStorage，支持 Cmd/Ctrl+B 快捷键）
+  function setSidebarCollapsed(collapsed){
+    document.body.classList.toggle('sidebar-collapsed', !!collapsed);
+    try { localStorage.setItem('ar_sidebar_collapsed', collapsed ? '1' : '0'); } catch(e){}
+  }
+  window.toggleDesktopSidebar = function(){
+    setSidebarCollapsed(!document.body.classList.contains('sidebar-collapsed'));
+  };
+  try {
+    if(localStorage.getItem('ar_sidebar_collapsed') === '1'){
+      document.body.classList.add('sidebar-collapsed');
+    }
+  } catch(e){}
+  document.addEventListener('keydown', function(ev){
+    if(window.innerWidth <= 768) return;
+    if((ev.metaKey || ev.ctrlKey) && (ev.key === 'b' || ev.key === 'B')){
+      var tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toLowerCase() : '';
+      if(tag === 'input' || tag === 'textarea' || (ev.target && ev.target.isContentEditable)) return;
+      ev.preventDefault();
+      window.toggleDesktopSidebar();
+    }
+  });
 })();
 </script>
+
+<button id="ar-sidebar-expand" type="button" title="展开侧边栏 (⌘B)" aria-label="展开侧边栏" onclick="toggleDesktopSidebar()">
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="2" y="2.5" width="12" height="11" rx="2"/>
+    <line x1="6" y1="2.5" x2="6" y2="13.5"/>
+    <polyline points="8.5 6 10.5 8 8.5 10"/>
+  </svg>
+</button>
 
 <div class="layout">
   <aside class="sidebar">
     <div class="sidebar-logo">
-      <h1><span class="logo-icon">R</span> AI Radar</h1>
+      <h1>
+        <span class="logo-icon">R</span> AI Radar
+        <button class="sidebar-collapse-btn" type="button" title="收起侧边栏 (⌘B)" aria-label="收起侧边栏" onclick="toggleDesktopSidebar()">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="2.5" width="12" height="11" rx="2"/>
+            <line x1="6" y1="2.5" x2="6" y2="13.5"/>
+            <polyline points="10.5 6 8.5 8 10.5 10"/>
+          </svg>
+        </button>
+      </h1>
       <div class="subtitle">AI 资讯雷达 &middot; 内容工作台</div>
     </div>
     <nav>
