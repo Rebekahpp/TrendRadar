@@ -3692,8 +3692,21 @@ async function _loadPipelineTabContent(item) {
   if (!container) return;
   container.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted)">加载详情...</div>';
   try {
-    var resp = await fetch('/api/analysis-detail?file=' + encodeURIComponent(item.file));
-    var data = await resp.json();
+    var data;
+    if (item.file) {
+      var resp = await fetch('/api/analysis-detail?file=' + encodeURIComponent(item.file));
+      data = await resp.json();
+    } else {
+      var pResp = await fetch('/api/project?id=' + encodeURIComponent(item.project_id));
+      var pObj = await pResp.json();
+      data = {
+        topic: (pObj && (pObj.article_title || pObj.topic)) || item.topic || '',
+        _article_file: (pObj && pObj.article_file) || '',
+        _article_title: (pObj && pObj.article_title) || '',
+        model_results: {},
+        merged_insights: []
+      };
+    }
     data._project_id = item.project_id;
     data._stage = item.stage;
     renderAnalysisDetail(container, data);
@@ -4271,10 +4284,21 @@ function _stageAction(stageKey, stageIdx, curIdx) {
 }
 
 async function _publishArticle(pid) {
-  var proj = _currentAnalysisData;
-  var title = (proj && proj.topic) || '';
-  var articleFile = (proj && proj._article_file) || '';
-  if (!confirm('发布文章到微信公众号？\n\n标题: ' + title)) return;
+  var proj = _currentAnalysisData || {};
+  var title = proj._article_title || proj.article_title || '';
+  var articleFile = proj._article_file || '';
+  if (pid && (!articleFile || !title)) {
+    try {
+      var pr = await fetch('/api/project?id=' + encodeURIComponent(pid));
+      var pd = await pr.json();
+      if (pd && !pd.error) {
+        articleFile = articleFile || pd.article_file || '';
+        title = title || pd.article_title || pd.topic || '';
+      }
+    } catch(e) {}
+  }
+  title = title || proj.topic || '';
+  if (!confirm('确认将当前文章推送到微信公众号【草稿箱】？\n（推送后不会直接群发，你可在公众号后台预览并手动群发）\n\n标题: ' + title)) return;
   try {
     var resp = await fetch('/api/publish-article', {
       method: 'POST',
@@ -4283,16 +4307,18 @@ async function _publishArticle(pid) {
     });
     var data = await resp.json();
     if (data.success) {
-      if (data.article_url) {
+      if (data.draft_media_id) {
+        alert('✅ 已成功推送到微信公众号【草稿箱】！\n\ndraft_media_id: ' + data.draft_media_id + '\n\n现在打开公众号后台（mp.weixin.qq.com → 内容管理 → 草稿箱）即可预览排版并一键发表。');
+      } else if (data.article_url) {
         alert('✅ 发布成功！\n\n文章链接: ' + data.article_url);
       } else if (data.wechat_configured === false) {
-        alert('📝 已记录发布（微信凭据未配置）\n\n' + (data.hint || '请在 config.yaml 中配置 wechat.app_id 和 app_secret'));
+        alert('📝 已记录发布（当前环境微信凭据未连通）\n\n' + (data.hint || '请在线上工作台 content.orbitlogic.dev 点击推送（线上静态 IP 已加入微信白名单）'));
       } else {
         alert('✅ 操作完成');
       }
       loadAIAnalysis();
     } else {
-      alert('发布失败: ' + (data.error || ''));
+      alert('推送失败: ' + (data.error || '') + '\n\n提示：若本地报 IP 白名单错误（40164），请直接在 https://content.orbitlogic.dev 打开本文点击推送（线上固定 IP 已配好白名单）。');
     }
   } catch(e) {
     alert('发布请求失败: ' + e.message);
@@ -4444,20 +4470,32 @@ async function _loadStageContentForProject(container, pid, stage) {
       // 双栏：左文章(可编辑) + 右侧栏(元数据+审核+操作)
       stageHtml += '<div style="display:flex;gap:16px;margin-top:12px;align-items:flex-start">';
 
+      window._currentRawMd = _articleContent;
+      window._currentEditFile = proj.article_file;
+      window._currentEditPid = pid;
+      window._mdEditMode = false;
+      if (_currentAnalysisData) {
+        _currentAnalysisData._article_file = proj.article_file;
+        _currentAnalysisData._article_title = proj.article_title || _articleMeta.title || '';
+      }
+
       // === 左栏：文章编辑区 ===
       stageHtml += '<div style="flex:1;min-width:0">';
       stageHtml += '<div style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:white">';
-      stageHtml += '<div style="padding:8px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center">';
-      stageHtml += '<span style="font-size:12px;color:var(--text-muted)">📝 文章内容（可直接编辑）</span>';
-      stageHtml += '<div style="display:flex;gap:6px">';
+      stageHtml += '<div style="padding:8px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">';
+      stageHtml += '<span id="article-editor-status" style="font-size:12px;color:var(--text-muted)">📝 文章正文（点右侧「✏️ 改字」可直接改 Markdown 并保存）</span>';
+      stageHtml += '<div style="display:flex;gap:6px;flex-wrap:wrap">';
+      stageHtml += '<button id="btn-toggle-md-edit" class="btn" style="font-size:11px;background:#eff6ff;color:#1d4ed8;border-color:#93c5fd;font-weight:600" onclick="toggleArticleMdEditor()">✏️ 改字（编辑原文）</button>';
+      stageHtml += '<button id="btn-save-md-edit" class="btn btn-primary" style="display:none;font-size:11px;background:#059669" onclick="saveArticleMdEdit()">💾 保存修改</button>';
       stageHtml += '<button class="btn" style="font-size:11px" onclick="copyArticle(\'' + escapeJs(proj.article_file) + '\')">📋 复制</button>';
       stageHtml += '<a href="/api/article-detail?file=' + encodeURIComponent(proj.article_file) + '" target="_blank" class="btn" style="font-size:11px;text-decoration:none">↗ 新窗口</a>';
       if (/\[IMAGE:\s*[^\]]+\]/.test(_articleContent)) {
         stageHtml += '<button class="btn" style="font-size:11px;background:#f0fdf4;color:#166534;border-color:#86efac" onclick="generateArticleImages(\'' + escapeJs(proj.article_file) + '\', ' + (proj.id || 'null') + ')">🎨 配图</button>';
       }
       stageHtml += '</div></div>';
-      // 可编辑的文章区域 — Markdown 渲染 + 可编辑
-      stageHtml += '<div id="article-editor" contenteditable="true" class="md-rendered" style="padding:20px 24px;font-size:14px;line-height:1.9;overflow-wrap:break-word;word-break:break-word;outline:none;min-height:400px;max-height:calc(100vh - 260px);overflow-y:auto;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',sans-serif">';
+      stageHtml += '<textarea id="article-md-textarea" style="display:none;width:100%;box-sizing:border-box;min-height:560px;max-height:calc(100vh - 240px);padding:20px 24px;border:none;outline:none;font-size:13.5px;line-height:1.8;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical;background:#fffef7;color:#0f172a"></textarea>';
+      // 阅读预览区域
+      stageHtml += '<div id="article-editor" class="md-rendered" style="padding:20px 24px;font-size:14px;line-height:1.9;overflow-wrap:break-word;word-break:break-word;outline:none;min-height:400px;max-height:calc(100vh - 260px);overflow-y:auto;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',sans-serif">';
       stageHtml += renderMarkdown(_articleContent);
       stageHtml += '</div></div></div>';
 
@@ -4552,6 +4590,7 @@ async function _loadStageContentForProject(container, pid, stage) {
       }
       if (stage === 'human_review') {
         stageHtml += '<button class="btn btn-primary" style="font-size:13px;width:100%;padding:10px;background:#059669" onclick="_updateProjectStage(' + pid + ',\'ready\')">✅ 审核通过，进入待发布</button>';
+        stageHtml += '<button class="btn btn-primary" style="font-size:13px;width:100%;padding:10px;background:#1d4ed8" onclick="_publishArticle(' + pid + ')">📤 一键推送到微信公众号草稿箱</button>';
       }
       stageHtml += '<button class="btn" style="font-size:12px;width:100%" onclick="reviewArticle(\'' + escapeJs(proj.article_file) + '\')">🤖 重新机审</button>';
       stageHtml += '<button class="btn" style="font-size:12px;width:100%" onclick="formatArticle(\'' + escapeJs(proj.article_file) + '\',\'analysis\')">🎨 排版预览</button>';
@@ -4636,6 +4675,7 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button class="btn" style="font-size:11px" onclick="formatForWechat(\'' + escapeJs(proj.article_file || '') + '\')">🔄 生成/刷新排版</button>' +
         '<button class="btn btn-primary" style="font-size:11px" onclick="copyWechatHtml(\'' + escapeJs(htmlFile2) + '\')">📋 复制公众号HTML</button>';
       if (stage === 'ready' && pid) {
+        stageHtml += '<button class="btn btn-primary" style="font-size:11px;background:#1d4ed8;color:white" onclick="_publishArticle(' + pid + ')">📤 推送到公众号草稿箱</button>';
         stageHtml += '<button class="btn" style="font-size:11px;background:#059669;color:white" onclick="if(confirm(\'确认标记为已发布？\')) _updateProjectStage(' + pid + ',\'published\')">✅ 标记已发布</button>';
       }
       stageHtml += '</div></div>' +
@@ -7499,10 +7539,14 @@ async function _loadOverviewFrameworkStrip() {
 
 async function renderFrameworkProposals() {
   var content = document.getElementById('content');
-  content.innerHTML = '<div style="padding:36px;text-align:center;color:var(--text-muted)">正在加载 108 框架库与最新跨资讯提案...</div>';
+  content.innerHTML = '<div style="padding:36px;text-align:center;color:var(--text-muted)">正在加载框架提案与关联成稿状态...</div>';
   try {
-    var resp = await fetch('/api/framework-proposals');
-    var data = await resp.json();
+    var results = await Promise.all([
+      fetch('/api/framework-proposals').then(function(r) { return r.json(); }),
+      fetch('/api/projects').then(function(r) { return r.json(); }).catch(function() { return []; })
+    ]);
+    var data = results[0];
+    window._fwProjectsList = Array.isArray(results[1]) ? results[1] : [];
     window._fwProposalsData = data;
     var proposals = (data && data.proposals) || [];
     _updateFrameworksBadge(proposals.length);
@@ -7510,6 +7554,21 @@ async function renderFrameworkProposals() {
   } catch (e) {
     content.innerHTML = '<div class="empty-state"><div class="icon">⚠️</div><p>加载框架提案失败：' + _escFw(e.message || e) + '</p></div>';
   }
+}
+
+function _findMatchingProjectForProposal(p) {
+  var projs = window._fwProjectsList || [];
+  var fwName = (p.framework_name || '').trim();
+  var titlePrefix = (p.working_title || '').trim().slice(0, 8);
+  for (var i = 0; i < projs.length; i++) {
+    var pr = projs[i];
+    if (!pr.article_file && pr.stage === 'failed') continue;
+    var hay = ((pr.topic || '') + ' ' + (pr.article_title || '')).toLowerCase();
+    if ((fwName && hay.indexOf(fwName.toLowerCase()) !== -1) || (titlePrefix && hay.indexOf(titlePrefix.toLowerCase()) !== -1)) {
+      return pr;
+    }
+  }
+  return null;
 }
 
 function _paintFrameworkProposalsView(data) {
@@ -7669,9 +7728,19 @@ function _paintFrameworkProposalsView(data) {
         });
         html += '</ul>';
       }
+      var matchedProj = _findMatchingProjectForProposal(p);
       html += '<textarea id="fw-note-' + idx + '" rows="2" placeholder="可选：粘贴 1~3 句你在创业/业务一线看到的真实案例、数据体感或反驳意见，系统会自动注入这篇文章的论证主线..." style="width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #93c5fd;border-radius:8px;font-size:13px;font-family:inherit;resize:vertical;background:#fff"></textarea>';
-      html += '<div style="margin-top:10px;display:flex;justify-content:flex-end;gap:8px">' +
-        '<button class="btn btn-primary" style="font-size:12.5px;padding:7px 16px" onclick="launchProposalWriting(' + idx + ')">🚀 采用此框架并启动多模型写作</button></div>';
+      if (matchedProj && matchedProj.article_file) {
+        html += '<div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">' +
+          '<span style="font-size:12px;color:#065f46;font-weight:600">✅ 该提案已有现成定稿：《' + _escFw(matchedProj.article_title || matchedProj.topic || '') + '》（点右侧绿色按钮直接改字/发公众号，不会重新生成覆盖）</span>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+          '<button class="btn btn-primary" style="font-size:12.5px;padding:7px 16px;background:#059669;border-color:#059669" onclick="_goToProject(' + matchedProj.id + ')">📝 查看/编辑现成文章并推送公众号 →</button>' +
+          '<button class="btn" style="font-size:12px;padding:7px 12px" onclick="if(confirm(\'已有现成成稿，确定要按上方补充重新生成一篇新稿吗？\')) launchProposalWriting(' + idx + ')">🔄 另起新稿重生成</button>' +
+          '</div></div>';
+      } else {
+        html += '<div style="margin-top:10px;display:flex;justify-content:flex-end;gap:8px">' +
+          '<button class="btn btn-primary" style="font-size:12.5px;padding:7px 16px" onclick="launchProposalWriting(' + idx + ')">🚀 采用此框架并启动多模型写作</button></div>';
+      }
       html += '</div>';
 
       html += '</div>';
@@ -7831,6 +7900,59 @@ async function launchProposalWriting(idx) {
     }
   } catch (e) {
     alert('请求出错：' + (e.message || e));
+  }
+}
+
+function toggleArticleMdEditor() {
+  var ta = document.getElementById('article-md-textarea');
+  var preview = document.getElementById('article-editor');
+  var btnToggle = document.getElementById('btn-toggle-md-edit');
+  var btnSave = document.getElementById('btn-save-md-edit');
+  if (!ta || !preview) return;
+  window._mdEditMode = !window._mdEditMode;
+  if (window._mdEditMode) {
+    ta.value = window._currentRawMd || '';
+    ta.style.display = 'block';
+    preview.style.display = 'none';
+    if (btnToggle) btnToggle.textContent = '👁 返回预览';
+    if (btnSave) btnSave.style.display = '';
+    ta.focus();
+  } else {
+    ta.style.display = 'none';
+    preview.style.display = 'block';
+    if (btnToggle) btnToggle.textContent = '✏️ 改字（编辑原文）';
+    if (btnSave) btnSave.style.display = 'none';
+  }
+}
+
+async function saveArticleMdEdit() {
+  var ta = document.getElementById('article-md-textarea');
+  var preview = document.getElementById('article-editor');
+  var statusEl = document.getElementById('article-editor-status');
+  var btnSave = document.getElementById('btn-save-md-edit');
+  if (!ta || !window._currentEditFile) return;
+  var newText = ta.value;
+  if (btnSave) { btnSave.disabled = true; btnSave.textContent = '⏳ 保存中...'; }
+  try {
+    var resp = await fetch('/api/save-article', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        file: window._currentEditFile,
+        content: newText,
+        project_id: window._currentEditPid
+      })
+    });
+    var d = await resp.json();
+    if (!d.ok) throw new Error(d.error || '保存失败');
+    window._currentRawMd = newText;
+    if (preview) preview.innerHTML = renderMarkdown(newText);
+    if (statusEl) statusEl.innerHTML = '✅ <strong style="color:#059669">修改已落盘保存（' + (d.word_count || newText.length) + ' 字）</strong>，现在可直接机审或推送公众号草稿箱';
+    toggleArticleMdEditor();
+  } catch (e) {
+    alert('保存失败：' + (e.message || e));
+  } finally {
+    if (btnSave) { btnSave.disabled = false; btnSave.textContent = '💾 保存修改'; }
   }
 }
 

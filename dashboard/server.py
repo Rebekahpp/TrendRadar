@@ -2414,7 +2414,7 @@ def list_analyses():
     # 过滤掉非 analysis 的辅助文件
     files = [
         f for f in files
-        if not os.path.basename(f).startswith(("source_verification_", "article_picks", "today_suggestions"))
+        if not os.path.basename(f).startswith(("source_verification_", "article_picks", "today_suggestions", "framework_proposals_"))
         and not f.endswith(".verification.json")
     ]
 
@@ -2422,7 +2422,7 @@ def list_analyses():
     conn = _workflow_conn()
     conn.row_factory = sqlite3.Row
     all_projs = conn.execute(
-        "SELECT id, stage, analysis_file, topic, created_at FROM projects").fetchall()
+        "SELECT id, stage, analysis_file, article_file, article_title, topic, created_at FROM projects").fetchall()
     conn.close()
 
     path_lookup: dict = {}      # exact analysis_file → row
@@ -2514,24 +2514,26 @@ def list_analyses():
     for p in all_projs:
         if p["id"] in existing_pids:
             continue
-        if p["stage"] not in ("analysis", "failed"):
-            continue  # 其他阶段应有文件，已由上面文件扫描处理
-        if p["analysis_file"]:
-            continue  # 有文件的不在此补
+        has_art = bool(p["article_file"])
+        if p["stage"] not in ("analysis", "failed") and not has_art:
+            continue  # 其他无成稿阶段应有 analysis_file，已由上面文件扫描处理
+        if p["analysis_file"] and not has_art:
+            continue  # 有 analysis_file 的不在此补
         ts = 0
         try:
             ts = datetime.fromisoformat(p["created_at"]).timestamp()
         except Exception:
             pass
         results.append({
-            "file": None,
-            "topic": p["topic"],
-            "total_insights": 0,
-            "models_succeeded": 0,
+            "file": p["analysis_file"] or None,
+            "topic": p["article_title"] or p["topic"],
+            "total_insights": 4 if has_art else 0,
+            "models_succeeded": 3 if has_art else 0,
             "timestamp": ts,
             "stage": p["stage"],
             "project_id": p["id"],
         })
+    results.sort(key=lambda r: r.get("timestamp") or 0, reverse=True)
 
     _analyses_cache["result"] = results
     _analyses_cache["ts"] = now
@@ -2922,6 +2924,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._ingest_curated_links(body)
         elif path == "/api/framework-proposals":
             self._generate_framework_proposals_api(body)
+        elif path == "/api/save-article":
+            self._save_article_content(body)
         elif path == "/api/login":
             self._handle_login(body)
         elif path == "/api/logout":
@@ -3003,6 +3007,52 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
         threading.Thread(target=_worker, daemon=True).start()
         self._json({"ok": True, "job_id": job_id, "status": "running"})
+
+    def _save_article_content(self, body):
+        """Save inline human edits back to the article .md file safely."""
+        article_file = (body.get("file") or body.get("article_file") or "").strip()
+        new_body = body.get("content")
+        project_id = body.get("project_id")
+
+        if not article_file or new_body is None:
+            self._json({"ok": False, "error": "file and content required"})
+            return
+
+        fpath = article_file if os.path.isabs(article_file) else os.path.join(CE_ROOT, article_file)
+        fpath = os.path.realpath(fpath)
+        if not _is_safe_detail_path(fpath) or not fpath.endswith(".md") or not os.path.isfile(fpath):
+            self._json({"ok": False, "error": "article file not found or access denied"})
+            return
+
+        try:
+            with open(fpath, "r", encoding="utf-8") as f:
+                old_raw = f.read()
+
+            front_matter = ""
+            if old_raw.startswith("---"):
+                fm_end = old_raw.find("---", 3)
+                if fm_end > 0:
+                    fm_text = old_raw[3:fm_end]
+                    fm_text = re.sub(r"word_count:\s*\d+", f"word_count: {len(new_body)}", fm_text)
+                    front_matter = f"---{fm_text}---\n\n"
+
+            cleaned_body = str(new_body).strip() + "\n"
+            with open(fpath, "w", encoding="utf-8") as f:
+                f.write(front_matter + cleaned_body)
+
+            # Extract H1 title if updated
+            m_h1 = re.search(r"^#\s+(.+)$", cleaned_body, re.M)
+            new_title = m_h1.group(1).strip() if m_h1 else ""
+            if project_id and new_title:
+                try:
+                    _update_project(int(project_id), article_title=new_title)
+                except Exception:
+                    pass
+
+            _audit(self._audit_actor(), "article.save_edit", target=os.path.basename(fpath), detail=f"len={len(cleaned_body)}")
+            self._json({"ok": True, "file": fpath, "word_count": len(cleaned_body), "title": new_title})
+        except Exception as e:
+            self._json({"ok": False, "error": _safe_err(e)})
 
     def _handle_login(self, body):
         """Cookie session login (Stage 2.5)."""
