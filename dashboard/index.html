@@ -7522,8 +7522,8 @@ function _paintFrameworkProposalsView(data) {
   // Top control header
   html += '<div style="background:#fff;border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-bottom:16px">';
   html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap">';
-  html += '<div><h3 style="margin:0;font-size:18px;display:flex;align-items:center;gap:8px">🧩 跨资讯原创框架提案 <span style="font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:#eff6ff;color:#1d4ed8">' + libSize + ' 框架库 · 四层递进架构</span></h3>';
-  html += '<div style="font-size:12px;color:var(--text-muted);margin-top:6px">遵循「基础数据与物理底线 → 正反双律张力 → 终局极限推导 → 显式约束条件总表」四层深度，先选骨头、注入一线体感再开写。</div></div>';
+  html += '<div><h3 style="margin:0;font-size:18px;display:flex;align-items:center;gap:8px">🧩 跨资讯原创框架提案 <span style="font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:#eff6ff;color:#1d4ed8">' + libSize + ' 框架库 · 四层归纳架构</span></h3>';
+  html += '<div style="font-size:12px;color:var(--text-muted);margin-top:6px">遵循「L1 事实与数据底座 → L2 原创分析框架 → L3 相关性与本质推导 → L4 鲜明结论与分情境倡导」自下而上生长，拒绝无结论和稀泥，也拒绝爹味说教。</div></div>';
   html += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
   html += '<select id="fw-days-select" style="padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;background:#fff">' +
     '<option value="7">近 7 天</option><option value="14" selected>近 14 天</option><option value="30">近 30 天</option></select>';
@@ -7618,10 +7618,17 @@ function _paintFrameworkProposalsView(data) {
         html += '</div>';
       }
 
+      // L4: Clear Conclusion & Contextual Multi-Perspective Advocacy
+      if (p.core_advocacy) {
+        html += '<div style="padding:13px 15px;border-radius:10px;background:linear-gradient(135deg,#ecfdf5,#f0fdfa);border-left:4px solid #059669;border:1px solid #a7f3d0;margin-bottom:12px">' +
+          '<div style="font-size:12px;font-weight:700;color:#065f46;margin-bottom:5px">🎯 第四层（L4）：明确结论与分情境 / 分对象倡导（非教条式）</div>' +
+          '<div style="font-size:13.5px;line-height:1.68;color:#064e3b;white-space:pre-line">' + _escFw(p.core_advocacy) + '</div></div>';
+      }
+
       // Section outline
       if (outline.length) {
         html += '<div style="padding:12px 14px;border-radius:10px;background:#fafbfc;border:1px solid #e5e7eb;margin-bottom:12px">';
-        html += '<div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:6px">📑 文章展开结构</div>';
+        html += '<div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:6px">📑 文章展开结构（L1 事实数据 → L2 分析框架 → L3 本质推导 → L4 结论与倡导）</div>';
         html += '<div style="display:flex;flex-direction:column;gap:4px;font-size:13px;color:#334155">';
         outline.forEach(function(sec) {
           html += '<div>' + _escFw(sec) + '</div>';
@@ -7786,8 +7793,9 @@ async function launchProposalWriting(idx) {
     '【原创框架名】' + (p.framework_name || '') + '（引用框架：' + (p.source_framework_ids || []).join(', ') + '）',
     '【核心反常识论点】' + (p.contrarian_thesis || ''),
     '【可复用分析工具/判据】' + (p.reusable_tool || ''),
-    (p.endgame_deduction ? '【进一步推导与终局思想实验】' + p.endgame_deduction : ''),
-    (p.boundary_conditions ? '【显式约束条件与适用边界】' + p.boundary_conditions : ''),
+    (p.endgame_deduction ? '【第三层·本质推导与终局实验】' + p.endgame_deduction : ''),
+    (p.boundary_conditions ? '【第三层·显式约束边界】' + p.boundary_conditions : ''),
+    (p.core_advocacy ? '【第四层·明确结论与分情境倡导（非教条式）】' + p.core_advocacy : ''),
     '【时事钩子】' + (p.news_hook || ''),
     '【批量样本与配图计划】' + (p.sample_dataset_plan || ''),
     '【建议展开提纲】\n' + (p.section_outline || []).join('\n')
