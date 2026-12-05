@@ -21,15 +21,22 @@ try:
 except OSError as e:
     print(f"[run_crawl] 无法读取 {ENV_PATH}: {e}", file=sys.stderr)
 
-# 优先走统一网关（CE_GATEWAY_API_KEY + claude-sonnet-5-5），避免直连 DEEPSEEK_API_KEY 401 导致翻译全失败
+# 优先走独立 Claude 专用 key（CE_CLAUDE_API_KEY），次选统一网关（CE_GATEWAY_API_KEY），避免把 Claude 翻译打到贵的全能 key 上
 if not os.environ.get("AI_API_KEY"):
-    if os.environ.get("CE_GATEWAY_API_KEY"):
+    bulk_model = os.environ.get("CE_GATEWAY_BULK_MODEL", "claude-sonnet-5")
+    if "claude" in bulk_model.lower() and os.environ.get("CE_CLAUDE_API_KEY"):
+        os.environ["AI_API_KEY"] = os.environ["CE_CLAUDE_API_KEY"]
+        os.environ.setdefault(
+            "AI_API_BASE",
+            os.environ.get("CE_CLAUDE_API_BASE") or os.environ.get("CE_GATEWAY_API_BASE", "https://api.tokenkey.dev/v1"),
+        )
+        os.environ.setdefault("AI_MODEL", f"openai/{bulk_model}")
+    elif os.environ.get("CE_GATEWAY_API_KEY"):
         os.environ["AI_API_KEY"] = os.environ["CE_GATEWAY_API_KEY"]
         os.environ.setdefault(
             "AI_API_BASE",
             os.environ.get("CE_GATEWAY_API_BASE", "https://api.tokenkey.dev/v1"),
         )
-        bulk_model = os.environ.get("CE_GATEWAY_BULK_MODEL", "claude-sonnet-5")
         os.environ.setdefault("AI_MODEL", f"openai/{bulk_model}")
     elif os.environ.get("DEEPSEEK_API_KEY"):
         os.environ["AI_API_KEY"] = os.environ["DEEPSEEK_API_KEY"]

@@ -1626,10 +1626,14 @@ def _generate_brief_llm(title: str, url: str = "") -> dict:
     # Try models in order: Unified Gateway (Sonnet bulk) → DeepSeek → Gemini Flash → TokenKey Claude
     import httpx
 
-    # 0. Unified Gateway (primary live key)
-    gw_key = os.environ.get("CE_GATEWAY_API_KEY", "")
-    gw_base = os.environ.get("CE_GATEWAY_API_BASE", "https://api.tokenkey.dev/v1").rstrip("/")
+    # 0. Dedicated Claude key (primary for claude-sonnet-5) -> Unified Gateway fallback
     gw_model = os.environ.get("CE_GATEWAY_BULK_MODEL", "claude-sonnet-5")
+    if "claude" in gw_model.lower() and os.environ.get("CE_CLAUDE_API_KEY"):
+        gw_key = os.environ.get("CE_CLAUDE_API_KEY", "")
+        gw_base = (os.environ.get("CE_CLAUDE_API_BASE") or os.environ.get("CE_GATEWAY_API_BASE", "https://api.tokenkey.dev/v1")).rstrip("/")
+    else:
+        gw_key = os.environ.get("CE_GATEWAY_API_KEY", "")
+        gw_base = os.environ.get("CE_GATEWAY_API_BASE", "https://api.tokenkey.dev/v1").rstrip("/")
     if gw_key:
         try:
             resp = httpx.post(
@@ -3025,10 +3029,14 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             "只输出翻译结果，不要加额外说明。\n\n" + content
         )
         import httpx
-        # Try Unified Gateway → DeepSeek → Gemini → TokenKey
-        gw_key = os.environ.get("CE_GATEWAY_API_KEY", "")
-        gw_base = os.environ.get("CE_GATEWAY_API_BASE", "https://api.tokenkey.dev/v1").rstrip("/")
+        # Try Dedicated Claude key / Unified Gateway → DeepSeek → Gemini → TokenKey
         gw_model = os.environ.get("CE_GATEWAY_BULK_MODEL", "claude-sonnet-5")
+        if "claude" in gw_model.lower() and os.environ.get("CE_CLAUDE_API_KEY"):
+            gw_key = os.environ.get("CE_CLAUDE_API_KEY", "")
+            gw_base = (os.environ.get("CE_CLAUDE_API_BASE") or os.environ.get("CE_GATEWAY_API_BASE", "https://api.tokenkey.dev/v1")).rstrip("/")
+        else:
+            gw_key = os.environ.get("CE_GATEWAY_API_KEY", "")
+            gw_base = os.environ.get("CE_GATEWAY_API_BASE", "https://api.tokenkey.dev/v1").rstrip("/")
         if gw_key:
             try:
                 resp = httpx.post(
