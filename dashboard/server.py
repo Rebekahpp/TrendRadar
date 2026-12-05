@@ -317,7 +317,7 @@ _LLM_PATHS = {
     "/api/generate-brief", "/api/generate-briefs-batch", "/api/translate",
     "/api/video/generate-script", "/api/video/script-from-article",
     "/api/fetch-page-text", "/api/repurpose", "/api/generate-comments",
-    "/api/scan-topics", "/api/competitors/scan",
+    "/api/scan-topics", "/api/competitors/scan", "/api/polish-section",
 }
 
 def _rate_allow(client_id: str, path: str) -> bool:
@@ -2926,6 +2926,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._generate_framework_proposals_api(body)
         elif path == "/api/save-article":
             self._save_article_content(body)
+        elif path == "/api/polish-section":
+            self._polish_article_section(body)
         elif path == "/api/login":
             self._handle_login(body)
         elif path == "/api/logout":
@@ -3051,6 +3053,87 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
             _audit(self._audit_actor(), "article.save_edit", target=os.path.basename(fpath), detail=f"len={len(cleaned_body)}")
             self._json({"ok": True, "file": fpath, "word_count": len(cleaned_body), "title": new_title})
+        except Exception as e:
+            self._json({"ok": False, "error": _safe_err(e)})
+
+    def _polish_article_section(self, body):
+        """Rewrite/polish a selected passage in context using claude-opus-5-5 (via CE_CLAUDE_API_KEY)."""
+        article_file = (body.get("file") or "").strip()
+        selection = (body.get("selection") or "").strip()
+        instruction = (body.get("instruction") or "消除生硬拼接感，用更自然、老辣、像真人深聊的笔触重写，并与上下文丝滑衔接").strip()
+
+        if not selection or len(selection) < 8:
+            self._json({"ok": False, "error": "请先选中或粘贴需要润色重写的段落（至少 8 个字）"})
+            return
+        if len(selection) > 6000:
+            self._json({"ok": False, "error": "单次局部润色请控制在 6000 字以内"})
+            return
+
+        full_body = (body.get("full_content") or "").strip()
+        if not full_body and article_file:
+            fpath = article_file if os.path.isabs(article_file) else os.path.join(CE_ROOT, article_file)
+            fpath = os.path.realpath(fpath)
+            if _is_safe_detail_path(fpath) and os.path.isfile(fpath):
+                try:
+                    with open(fpath, "r", encoding="utf-8") as f:
+                        raw = f.read()
+                    if raw.startswith("---"):
+                        end = raw.find("---", 3)
+                        full_body = raw[end + 3:].strip() if end > 0 else raw
+                    else:
+                        full_body = raw
+                except Exception:
+                    pass
+
+        # Extract surrounding context (~800 chars before and after)
+        ctx_before, ctx_after = "", ""
+        if full_body:
+            idx = full_body.find(selection)
+            if idx >= 0:
+                ctx_before = full_body[max(0, idx - 800):idx]
+                ctx_after = full_body[idx + len(selection):idx + len(selection) + 800]
+
+        try:
+            from openai import OpenAI
+            from article.multi_model import (
+                GW_MODEL_WRITER,
+                _is_thinking_model,
+                create_chat_completion,
+                resolve_gateway_credentials,
+            )
+
+            model = GW_MODEL_WRITER or "claude-opus-5-5"
+            api_key, api_base = resolve_gateway_credentials(model)
+            if not api_key:
+                self._json({"ok": False, "error": "写作模型密钥未配置"})
+                return
+
+            prompt = (
+                "你是一位顶尖的中文科技商业主笔。用户觉得文章中某一段写得略微生硬，请你结合前后文语境，**只重写这一个目标片段**。\n\n"
+                f"【用户的润色要求】：{instruction}\n\n"
+                + (f"【上文语境（供衔接参考，不要输出上文）】：\n{ctx_before}\n\n" if ctx_before else "")
+                + f"【需要重写的目标片段】：\n{selection}\n\n"
+                + (f"【下文语境（供衔接参考，不要输出下文）】：\n{ctx_after}\n\n" if ctx_after else "")
+                + "硬性要求：\n"
+                "1. 保留原片段的核心事实、数字边界与核心意思，绝对不要编造新数据；\n"
+                "2. 彻底去掉‘生硬插入感’、‘教科书排比腔’和‘AI 翻译腔’，让语气像一位真正懂业务的创业者在自然聊天，与上下段呼吸节奏一致；\n"
+                "3. **只直接输出重写后的目标片段 Markdown 正文**，不要加引号、不要加任何解释说明或前后文。"
+            )
+
+            client = OpenAI(api_key=api_key, base_url=api_base, timeout=120.0)
+            max_tok = 12000 if _is_thinking_model(model) else 4000
+            resp = create_chat_completion(
+                client,
+                model=model,
+                messages=[
+                    {"role": "system", "content": "你是老辣自然的中文深度科技主笔，只输出润色后的替换段落本身。"},
+                    {"role": "user", "content": prompt},
+                ],
+                max_tokens=max_tok,
+                temperature=0.7,
+            )
+            polished = (resp.choices[0].message.content or "").strip()
+            self._json({"ok": True, "polished": polished, "model": model})
         except Exception as e:
             self._json({"ok": False, "error": _safe_err(e)})
 

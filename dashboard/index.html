@@ -4485,6 +4485,7 @@ async function _loadStageContentForProject(container, pid, stage) {
       stageHtml += '<div style="padding:8px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">';
       stageHtml += '<span id="article-editor-status" style="font-size:12px;color:var(--text-muted)">📝 文章正文（点右侧「✏️ 改字」可直接改 Markdown 并保存）</span>';
       stageHtml += '<div style="display:flex;gap:6px;flex-wrap:wrap">';
+      stageHtml += '<button class="btn" style="font-size:11px;background:#f5f3ff;color:#6d28d9;border-color:#c4b5fd;font-weight:600" onclick="openSectionPolishDrawer()">✨ 局部 AI 润色</button>';
       stageHtml += '<button id="btn-toggle-md-edit" class="btn" style="font-size:11px;background:#eff6ff;color:#1d4ed8;border-color:#93c5fd;font-weight:600" onclick="toggleArticleMdEditor()">✏️ 改字（编辑原文）</button>';
       stageHtml += '<button id="btn-save-md-edit" class="btn btn-primary" style="display:none;font-size:11px;background:#059669" onclick="saveArticleMdEdit()">💾 保存修改</button>';
       stageHtml += '<button class="btn" style="font-size:11px" onclick="copyArticle(\'' + escapeJs(proj.article_file) + '\')">📋 复制</button>';
@@ -4493,6 +4494,29 @@ async function _loadStageContentForProject(container, pid, stage) {
         stageHtml += '<button class="btn" style="font-size:11px;background:#f0fdf4;color:#166534;border-color:#86efac" onclick="generateArticleImages(\'' + escapeJs(proj.article_file) + '\', ' + (proj.id || 'null') + ')">🎨 配图</button>';
       }
       stageHtml += '</div></div>';
+      // 局部 AI 自然润色抽屉
+      stageHtml += '<div id="article-polish-drawer" style="display:none;padding:14px 18px;background:linear-gradient(135deg,#faf5ff,#eff6ff);border-bottom:1px solid #ddd6fe">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
+        '<strong style="font-size:13px;color:#5b21b6">✨ 局部段落 AI 自然润色（选中生硬段落，结合上下文丝滑重写，不重跑全文）</strong>' +
+        '<button class="btn" style="font-size:11px;padding:2px 8px" onclick="document.getElementById(\'article-polish-drawer\').style.display=\'none\'">收起 ✕</button></div>' +
+        '<div style="font-size:11.5px;color:#64748b;margin-bottom:6px">① 待润色原段落（可在下方预览/原文框里先用鼠标涂黑选中再点「✨ 局部 AI 润色」，也可直接粘贴进来）：</div>' +
+        '<textarea id="polish-source-text" rows="4" placeholder="在这里粘贴或从正文中选中觉得生硬的那一两段话..." style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #c4b5fd;border-radius:8px;font-size:12.5px;line-height:1.6;font-family:inherit;background:#fff;margin-bottom:8px"></textarea>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">' +
+        '<span style="font-size:11.5px;color:#475569;align-self:center">快捷风格：</span>' +
+        '<button type="button" class="btn" style="font-size:11px;padding:3px 8px;background:#fff" onclick="setPolishPreset(\'消除生硬拼接感，像饭桌闲聊顺嘴带出来一样自然，与上下段过渡丝滑\')">🌊 消除拼接感·自然过渡</button>' +
+        '<button type="button" class="btn" style="font-size:11px;padding:3px 8px;background:#fff" onclick="setPolishPreset(\'去掉端着的书面腔和AI味，改用克制老辣的一线创业者口吻重写\')">💬 去AI腔·更口语老辣</button>' +
+        '<button type="button" class="btn" style="font-size:11px;padding:3px 8px;background:#fff" onclick="setPolishPreset(\'保留核心论据，删掉重复车轱辘话，压缩30%字数但更有力量\')">✂️ 精炼去水·更有力</button>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;align-items:center">' +
+        '<input id="polish-instruction-input" value="消除生硬拼接感，像饭桌闲聊顺嘴带出来一样自然，与上下段过渡丝滑" placeholder="输入你的润色指令..." style="flex:1;padding:7px 10px;border:1px solid #c4b5fd;border-radius:7px;font-size:12.5px;background:#fff">' +
+        '<button id="btn-run-polish" class="btn btn-primary" style="font-size:12px;padding:7px 14px;background:#7c3aed;border-color:#7c3aed;white-space:nowrap" onclick="runSectionPolish()">✨ 让 Opus 5.5 重写此段</button></div>' +
+        '<div id="polish-result-box" style="display:none;margin-top:10px;padding:12px;background:#fff;border:1px solid #a7f3d0;border-radius:8px">' +
+        '<div style="font-size:12px;font-weight:700;color:#065f46;margin-bottom:6px">✅ 润色后效果（可直接微调后一键替换进全文）：</div>' +
+        '<textarea id="polish-output-text" rows="5" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #6ee7b7;border-radius:6px;font-size:13px;line-height:1.7;font-family:inherit"></textarea>' +
+        '<div style="margin-top:8px;display:flex;justify-content:flex-end;gap:8px">' +
+        '<button class="btn" style="font-size:11.5px" onclick="runSectionPolish()">🔄 再换一种写法</button>' +
+        '<button class="btn btn-primary" style="font-size:12px;background:#059669;border-color:#059669" onclick="applyPolishedSection()">✅ 替换进全文并保存</button></div></div>' +
+        '</div>';
       stageHtml += '<textarea id="article-md-textarea" style="display:none;width:100%;box-sizing:border-box;min-height:560px;max-height:calc(100vh - 240px);padding:20px 24px;border:none;outline:none;font-size:13.5px;line-height:1.8;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical;background:#fffef7;color:#0f172a"></textarea>';
       // 阅读预览区域
       stageHtml += '<div id="article-editor" class="md-rendered" style="padding:20px 24px;font-size:14px;line-height:1.9;overflow-wrap:break-word;word-break:break-word;outline:none;min-height:400px;max-height:calc(100vh - 260px);overflow-y:auto;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',sans-serif">';
@@ -7954,6 +7978,131 @@ async function saveArticleMdEdit() {
   } finally {
     if (btnSave) { btnSave.disabled = false; btnSave.textContent = '💾 保存修改'; }
   }
+}
+
+function setPolishPreset(txt) {
+  var inp = document.getElementById('polish-instruction-input');
+  if (inp) inp.value = txt;
+}
+
+function openSectionPolishDrawer() {
+  var drawer = document.getElementById('article-polish-drawer');
+  var srcBox = document.getElementById('polish-source-text');
+  if (!drawer) return;
+  // Capture selected text from either Markdown textarea or rendered preview
+  var selected = '';
+  var ta = document.getElementById('article-md-textarea');
+  if (window._mdEditMode && ta && ta.selectionStart !== ta.selectionEnd) {
+    selected = ta.value.substring(ta.selectionStart, ta.selectionEnd).trim();
+  } else if (window.getSelection) {
+    selected = String(window.getSelection() || '').trim();
+  }
+  drawer.style.display = 'block';
+  if (selected && srcBox) {
+    // Try matching selected plain text to exact Markdown paragraph(s) if selected from rendered preview
+    var raw = window._currentRawMd || '';
+    if (raw && raw.indexOf(selected) === -1) {
+      var anchor = selected.slice(0, Math.min(18, selected.length)).trim();
+      var paras = raw.split(/\n\n+/);
+      var hitParas = paras.filter(function(p) {
+        var cleanP = p.replace(/[*#>`~_\[\]]/g, '');
+        return anchor && cleanP.indexOf(anchor) !== -1;
+      });
+      if (hitParas.length === 1) selected = hitParas[0];
+    }
+    srcBox.value = selected;
+  }
+  if (srcBox) srcBox.focus();
+}
+
+async function runSectionPolish() {
+  var srcBox = document.getElementById('polish-source-text');
+  var instInp = document.getElementById('polish-instruction-input');
+  var btn = document.getElementById('btn-run-polish');
+  var resBox = document.getElementById('polish-result-box');
+  var outBox = document.getElementById('polish-output-text');
+  var sel = srcBox ? srcBox.value.trim() : '';
+  if (!sel || sel.length < 8) {
+    alert('请先在上方框内选中或粘贴要润色的段落（至少 8 个字）');
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Opus 5.5 正在结合上下文自然重写...'; }
+  try {
+    var resp = await fetch('/api/polish-section', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        file: window._currentEditFile || '',
+        full_content: window._currentRawMd || '',
+        selection: sel,
+        instruction: instInp ? instInp.value.trim() : ''
+      })
+    });
+    var d = await resp.json();
+    if (!d.ok) throw new Error(d.error || '润色失败');
+    if (resBox) resBox.style.display = 'block';
+    if (outBox) outBox.value = d.polished || '';
+  } catch (e) {
+    alert('局部润色失败：' + (e.message || e));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '✨ 让 Opus 5.5 重写此段'; }
+  }
+}
+
+async function applyPolishedSection() {
+  var srcBox = document.getElementById('polish-source-text');
+  var outBox = document.getElementById('polish-output-text');
+  var preview = document.getElementById('article-editor');
+  var ta = document.getElementById('article-md-textarea');
+  var statusEl = document.getElementById('article-editor-status');
+  var orig = srcBox ? srcBox.value.trim() : '';
+  var repl = outBox ? outBox.value.trim() : '';
+  var raw = window._currentRawMd || '';
+  if (!orig || !repl) return;
+
+  var updated = '';
+  if (raw.indexOf(orig) !== -1) {
+    updated = raw.replace(orig, repl);
+  } else {
+    // Fallback: match paragraph by first 16 stripped chars
+    var anchor = orig.replace(/[*#>`~_\s]/g, '').slice(0, 16);
+    var paras = raw.split('\n\n');
+    var replaced = false;
+    for (var i = 0; i < paras.length; i++) {
+      if (anchor && paras[i].replace(/[*#>`~_\s]/g, '').indexOf(anchor) !== -1) {
+        paras[i] = repl;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      alert('未在原文中唯一定位到该段落（可能因跨段格式符号差异），请点「✏️ 改字」手动粘贴替换后保存。已为你自动复制到剪贴板！');
+      if (navigator.clipboard) navigator.clipboard.writeText(repl);
+      return;
+    }
+    updated = paras.join('\n\n');
+  }
+
+  var resp = await fetch('/api/save-article', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      file: window._currentEditFile,
+      content: updated,
+      project_id: window._currentEditPid
+    })
+  });
+  var d = await resp.json();
+  if (!d.ok) {
+    alert('保存失败：' + (d.error || '未知错误'));
+    return;
+  }
+  window._currentRawMd = updated;
+  if (ta) ta.value = updated;
+  if (preview) preview.innerHTML = renderMarkdown(updated);
+  document.getElementById('article-polish-drawer').style.display = 'none';
+  document.getElementById('polish-result-box').style.display = 'none';
+  if (statusEl) statusEl.innerHTML = '✅ <strong style="color:#7c3aed">局部自然润色已替换并落盘保存（' + (d.word_count || updated.length) + ' 字）</strong>';
 }
 
 // 页面初次加载时拉取一次框架提案数量，点亮左侧角标
