@@ -1048,12 +1048,12 @@ button { font-family: inherit; }
 }
 
 /* === 文章 Markdown 渲染样式 === */
-.md-rendered { white-space: normal !important; }
-.md-rendered h1 { font-size:1.6em; font-weight:800; margin:1.2em 0 0.6em; padding-bottom:0.3em; border-bottom:2px solid #e5e7eb; color:#111827; line-height:1.3; }
-.md-rendered h2 { font-size:1.35em; font-weight:700; margin:1.1em 0 0.5em; padding-bottom:0.2em; border-bottom:1px solid #f0f0f5; color:#1e3a5f; line-height:1.35; }
-.md-rendered h3 { font-size:1.15em; font-weight:700; margin:1em 0 0.4em; color:#374151; }
-.md-rendered h4 { font-size:1.05em; font-weight:600; margin:0.8em 0 0.3em; color:#4b5563; }
-.md-rendered p { margin:0.6em 0; line-height:1.9; color:#374151; }
+.md-rendered { white-space: normal !important; color:#1e293b; font-size:16px; line-height:1.95; letter-spacing:0.01em; }
+.md-rendered h1 { font-size:1.68em; font-weight:800; line-height:1.38; color:#0f172a; margin:0.2em 0 0.85em; padding-bottom:0.45em; border-bottom:2px solid #e2e8f0; }
+.md-rendered h2 { font-size:1.3em; font-weight:700; line-height:1.45; color:#0f172a; margin:1.9em 0 0.75em; padding:0.1em 0 0.1em 12px; border-left:4px solid #2563eb; border-bottom:none; }
+.md-rendered h3 { font-size:1.12em; font-weight:700; margin:1.4em 0 0.5em; color:#1e293b; }
+.md-rendered h4 { font-size:1.03em; font-weight:600; margin:1em 0 0.4em; color:#334155; }
+.md-rendered p { margin:0.95em 0; line-height:1.95; color:#1e293b; }
 .md-rendered strong { font-weight:700; color:#111827; }
 .md-rendered em { font-style:italic; }
 .md-rendered hr { border:none; border-top:1px solid #e5e7eb; margin:1.5em 0; }
@@ -1082,21 +1082,27 @@ button { font-family: inherit; }
 /* ── Pipeline split layout: vertical article list + detail ── */
 .pipeline-split {
   display: flex;
+  align-items: flex-start;
   gap: 0;
   min-height: 520px;
   border: 1px solid var(--border-light);
-  border-radius: 10px;
-  overflow: hidden;
+  border-radius: 12px;
   margin-top: 8px;
   background: var(--bg-card);
 }
+.pipeline-split.list-collapsed .pipeline-list {
+  display: none !important;
+}
 .pipeline-list {
-  width: 300px;
+  width: 280px;
   flex-shrink: 0;
   border-right: 1px solid var(--border-light);
   overflow-y: auto;
-  max-height: calc(100vh - 240px);
+  max-height: calc(100vh - 110px);
+  position: sticky;
+  top: 12px;
   background: #fafbfc;
+  border-radius: 12px 0 0 12px;
 }
 .pipeline-list-item {
   padding: 12px 14px;
@@ -1151,9 +1157,8 @@ button { font-family: inherit; }
 }
 .pipeline-detail {
   flex: 1;
-  overflow-y: auto;
-  max-height: calc(100vh - 240px);
-  padding: 16px;
+  min-width: 0;
+  padding: 20px 24px 48px;
 }
 @media (max-width: 768px) {
   .pipeline-split {
@@ -3498,7 +3503,10 @@ async function loadAIAnalysis() {
       var color = oColors[oStage] || '#6b7280';
       overviewParts.push('<span style="display:inline-flex;align-items:center;gap:3px;padding:3px 10px;border-radius:10px;background:' + (isActive ? color + '22' : oCount > 0 ? color + '10' : '#f9fafb') + ';color:' + (oCount > 0 ? color : '#d1d5db') + ';font-size:11px;font-weight:600;cursor:' + (oCount > 0 ? 'pointer' : 'default') + ';border:1px solid ' + (isActive ? color : 'transparent') + '" ' + (oCount > 0 ? 'onclick="_filterByStage(\'' + oStage + '\')"' : '') + '>' + (stageIcons[oStage] || '') + ' ' + (stageLabels[oStage] || oStage) + ' <strong>' + oCount + '</strong></span>');
     }
-    html += '<div style="display:flex;gap:6px;flex-wrap:wrap;padding:8px 0;margin-bottom:8px;border-bottom:1px solid var(--border-light)">' + overviewParts.join('') + '</div>';
+    var _plistCollapsed = localStorage.getItem('ai-radar-plist-collapsed') === '1';
+    var listToggleBtn = '<button id="btn-toggle-plist" class="btn" style="font-size:11.5px;padding:3px 10px;font-weight:600;background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe" onclick="togglePipelineList()">' +
+      (_plistCollapsed ? ('📂 展开文章列表 (' + activeItems.length + ')') : '◀ 收起左侧列表') + '</button>';
+    html += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 0;margin-bottom:8px;border-bottom:1px solid var(--border-light)">' + listToggleBtn + overviewParts.join('') + '</div>';
 
     html += '<div id="running-jobs-area">';
     if (runningJobs.length > 0) {
@@ -3520,10 +3528,13 @@ async function loadAIAnalysis() {
       if (_pipelineActiveTab >= activeItems.length) _pipelineActiveTab = 0;
 
       // ── 垂直分栏布局：左侧文章列表 + 右侧详情 ──
-      html += '<div class="pipeline-split">';
+      html += '<div id="pipeline-split-wrap" class="pipeline-split' + (_plistCollapsed ? ' list-collapsed' : '') + '">';
 
       // 左侧：文章列表
       html += '<div class="pipeline-list" id="pipeline-article-list">';
+      html += '<div style="padding:8px 12px;background:#f1f5f9;border-bottom:1px solid var(--border-light);display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:2">' +
+        '<span style="font-size:11.5px;font-weight:700;color:#475569">📑 候选与成稿 (' + activeItems.length + ')</span>' +
+        '<button type="button" onclick="togglePipelineList()" title="收起文章列表，专注看当前这篇" style="border:none;background:#e2e8f0;color:#334155;border-radius:5px;padding:2px 7px;font-size:11px;cursor:pointer;font-weight:600">◀ 收起</button></div>';
       for (var ti = 0; ti < activeItems.length; ti++) {
         var tItem = activeItems[ti];
         var isActive = ti === _pipelineActiveTab;
@@ -4484,12 +4495,13 @@ async function _loadStageContentForProject(container, pid, stage) {
       stageHtml += '<div style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:white">';
       stageHtml += '<div style="padding:8px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">';
       stageHtml += '<span id="article-editor-status" style="font-size:12px;color:var(--text-muted)">📝 文章正文（点右侧「✏️ 改字」可直接改 Markdown 并保存）</span>';
+      var _focusReader = localStorage.getItem('ai-radar-focus-reader') === '1';
       stageHtml += '<div style="display:flex;gap:6px;flex-wrap:wrap">';
+      stageHtml += '<button id="btn-focus-reader" class="btn" style="font-size:11px;background:' + (_focusReader ? '#dbeafe' : '#fff') + ';color:#1e40af;border-color:#93c5fd;font-weight:600" onclick="toggleFocusReaderMode()">' + (_focusReader ? '📐 展开右侧审校栏' : '📖 宽屏专注阅读') + '</button>';
       stageHtml += '<button class="btn" style="font-size:11px;background:#f5f3ff;color:#6d28d9;border-color:#c4b5fd;font-weight:600" onclick="openSectionPolishDrawer()">✨ 局部 AI 润色</button>';
       stageHtml += '<button id="btn-toggle-md-edit" class="btn" style="font-size:11px;background:#eff6ff;color:#1d4ed8;border-color:#93c5fd;font-weight:600" onclick="toggleArticleMdEditor()">✏️ 改字（编辑原文）</button>';
       stageHtml += '<button id="btn-save-md-edit" class="btn btn-primary" style="display:none;font-size:11px;background:#059669" onclick="saveArticleMdEdit()">💾 保存修改</button>';
       stageHtml += '<button class="btn" style="font-size:11px" onclick="copyArticle(\'' + escapeJs(proj.article_file) + '\')">📋 复制</button>';
-      stageHtml += '<a href="/api/article-detail?file=' + encodeURIComponent(proj.article_file) + '" target="_blank" class="btn" style="font-size:11px;text-decoration:none">↗ 新窗口</a>';
       if (/\[IMAGE:\s*[^\]]+\]/.test(_articleContent)) {
         stageHtml += '<button class="btn" style="font-size:11px;background:#f0fdf4;color:#166534;border-color:#86efac" onclick="generateArticleImages(\'' + escapeJs(proj.article_file) + '\', ' + (proj.id || 'null') + ')">🎨 配图</button>';
       }
@@ -4507,9 +4519,12 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button type="button" class="btn" style="font-size:11px;padding:3px 8px;background:#fff" onclick="setPolishPreset(\'去掉端着的书面腔和AI味，改用克制老辣的一线创业者口吻重写\')">💬 去AI腔·更口语老辣</button>' +
         '<button type="button" class="btn" style="font-size:11px;padding:3px 8px;background:#fff" onclick="setPolishPreset(\'保留核心论据，删掉重复车轱辘话，压缩30%字数但更有力量\')">✂️ 精炼去水·更有力</button>' +
         '</div>' +
-        '<div style="display:flex;gap:8px;align-items:center">' +
-        '<input id="polish-instruction-input" value="消除生硬拼接感，像饭桌闲聊顺嘴带出来一样自然，与上下段过渡丝滑" placeholder="输入你的润色指令..." style="flex:1;padding:7px 10px;border:1px solid #c4b5fd;border-radius:7px;font-size:12.5px;background:#fff">' +
-        '<button id="btn-run-polish" class="btn btn-primary" style="font-size:12px;padding:7px 14px;background:#7c3aed;border-color:#7c3aed;white-space:nowrap" onclick="runSectionPolish()">✨ 让 Opus 5.5 重写此段</button></div>' +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+        '<input id="polish-instruction-input" value="消除生硬拼接感，像饭桌闲聊顺嘴带出来一样自然，与上下段过渡丝滑" placeholder="输入你的润色指令..." style="flex:1;min-width:220px;padding:7px 10px;border:1px solid #c4b5fd;border-radius:7px;font-size:12.5px;background:#fff">' +
+        '<select id="polish-model-select" style="padding:7px 8px;border:1px solid #c4b5fd;border-radius:7px;font-size:12px;background:#fff">' +
+        '<option value="claude-sonnet-5" selected>Sonnet 5（快·极省钱）</option>' +
+        '<option value="claude-opus-5-5">Opus 5.5（深度精雕）</option></select>' +
+        '<button id="btn-run-polish" class="btn btn-primary" style="font-size:12px;padding:7px 14px;background:#7c3aed;border-color:#7c3aed;white-space:nowrap" onclick="runSectionPolish()">✨ 重写此段</button></div>' +
         '<div id="polish-result-box" style="display:none;margin-top:10px;padding:12px;background:#fff;border:1px solid #a7f3d0;border-radius:8px">' +
         '<div style="font-size:12px;font-weight:700;color:#065f46;margin-bottom:6px">✅ 润色后效果（可直接微调后一键替换进全文）：</div>' +
         '<textarea id="polish-output-text" rows="5" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #6ee7b7;border-radius:6px;font-size:13px;line-height:1.7;font-family:inherit"></textarea>' +
@@ -4517,14 +4532,14 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button class="btn" style="font-size:11.5px" onclick="runSectionPolish()">🔄 再换一种写法</button>' +
         '<button class="btn btn-primary" style="font-size:12px;background:#059669;border-color:#059669" onclick="applyPolishedSection()">✅ 替换进全文并保存</button></div></div>' +
         '</div>';
-      stageHtml += '<textarea id="article-md-textarea" style="display:none;width:100%;box-sizing:border-box;min-height:560px;max-height:calc(100vh - 240px);padding:20px 24px;border:none;outline:none;font-size:13.5px;line-height:1.8;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical;background:#fffef7;color:#0f172a"></textarea>';
-      // 阅读预览区域
-      stageHtml += '<div id="article-editor" class="md-rendered" style="padding:20px 24px;font-size:14px;line-height:1.9;overflow-wrap:break-word;word-break:break-word;outline:none;min-height:400px;max-height:calc(100vh - 260px);overflow-y:auto;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',sans-serif">';
+      stageHtml += '<textarea id="article-md-textarea" style="display:none;width:100%;box-sizing:border-box;min-height:680px;padding:28px 36px;border:none;outline:none;font-size:14.5px;line-height:1.85;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical;background:#fffef7;color:#0f172a"></textarea>';
+      // 阅读预览区域（无内部高度锁死，像专栏杂志一样整页自然舒展）
+      stageHtml += '<div id="article-editor" class="md-rendered" style="max-width:800px;margin:0 auto;padding:34px 42px 48px;overflow-wrap:break-word;word-break:break-word;outline:none;min-height:420px;font-family:-apple-system,BlinkMacSystemFont,\'PingFang SC\',\'Hiragino Sans GB\',\'Microsoft YaHei\',sans-serif">';
       stageHtml += renderMarkdown(_articleContent);
       stageHtml += '</div></div></div>';
 
-      // === 右栏：元数据 + 审核结果 + 操作 ===
-      stageHtml += '<div style="width:340px;flex-shrink:0;display:flex;flex-direction:column;gap:12px;position:sticky;top:80px;max-height:calc(100vh - 100px);overflow-y:auto">';
+      // === 右栏：元数据 + 审核结果 + 操作（可收起进入专注宽屏阅读） ===
+      stageHtml += '<div id="article-right-inspector" style="width:320px;flex-shrink:0;display:' + (_focusReader ? 'none' : 'flex') + ';flex-direction:column;gap:12px;position:sticky;top:16px">';
 
       // 1) 基础信息
       stageHtml += '<div style="border:1px solid #e2e8f0;border-radius:10px;background:white;padding:14px">';
@@ -4638,8 +4653,7 @@ async function _loadStageContentForProject(container, pid, stage) {
           '<div style="padding:10px 14px;background:#f0f9ff;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
           '<div style="font-size:13px;font-weight:700;color:#1e40af">📄 ' + escapeHtml(proj.article_title || '未命名文章') + '</div>' +
           '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-          '<button class="btn" style="font-size:11px" onclick="copyArticle(\'' + escapeJs(proj.article_file) + '\')">📋 复制全文</button>' +
-          '<a href="/api/article-detail?file=' + encodeURIComponent(proj.article_file) + '" target="_blank" class="btn" style="font-size:11px;text-decoration:none">📖 在新窗口看</a>';
+          '<button class="btn" style="font-size:11px" onclick="copyArticle(\'' + escapeJs(proj.article_file) + '\')">📋 复制全文</button>';
         if (!proj.review_file && (stage === 'writing')) {
           stageHtml += '<button class="btn btn-primary" style="font-size:11px" onclick="reviewArticle(\'' + escapeJs(proj.article_file) + '\')">🤖 发起AI审核</button>';
         }
@@ -4676,7 +4690,7 @@ async function _loadStageContentForProject(container, pid, stage) {
           '<span>⏱ 阅读约 ' + _readMin + ' 分钟</span>' +
           '</div>';
 
-        stageHtml += '<div class="md-rendered" style="padding:20px 24px;font-size:14px;line-height:1.9;overflow-wrap:break-word;word-break:break-word">' +
+        stageHtml += '<div class="md-rendered" style="max-width:800px;margin:0 auto;padding:34px 42px 48px;overflow-wrap:break-word;word-break:break-word;font-family:-apple-system,BlinkMacSystemFont,\'PingFang SC\',\'Hiragino Sans GB\',\'Microsoft YaHei\',sans-serif">' +
           renderMarkdown(articleContent) +
           '</div></div>';
       } catch(ae) {
@@ -7980,6 +7994,44 @@ async function saveArticleMdEdit() {
   }
 }
 
+function togglePipelineList() {
+  var wrap = document.getElementById('pipeline-split-wrap');
+  var btn = document.getElementById('btn-toggle-plist');
+  var isCol = !(localStorage.getItem('ai-radar-plist-collapsed') === '1');
+  localStorage.setItem('ai-radar-plist-collapsed', isCol ? '1' : '0');
+  if (wrap) {
+    if (isCol) wrap.classList.add('list-collapsed');
+    else wrap.classList.remove('list-collapsed');
+  }
+  if (btn) {
+    var cnt = (_pipelineData && _pipelineData.length) || '';
+    btn.textContent = isCol ? ('📂 展开文章列表' + (cnt ? ' (' + cnt + ')' : '')) : '◀ 收起左侧列表';
+  }
+}
+
+function toggleFocusReaderMode() {
+  var insp = document.getElementById('article-right-inspector');
+  var btn = document.getElementById('btn-focus-reader');
+  var wrap = document.getElementById('pipeline-split-wrap');
+  var plistBtn = document.getElementById('btn-toggle-plist');
+  var nextFocus = !(localStorage.getItem('ai-radar-focus-reader') === '1');
+  localStorage.setItem('ai-radar-focus-reader', nextFocus ? '1' : '0');
+  if (insp) insp.style.display = nextFocus ? 'none' : 'flex';
+  if (btn) {
+    btn.textContent = nextFocus ? '📐 展开右侧审校栏' : '📖 宽屏专注阅读';
+    btn.style.background = nextFocus ? '#dbeafe' : '#fff';
+  }
+  // 进入专注阅读时顺便收起左侧文章列表，给正文留出极致宽敞视野
+  if (nextFocus && wrap && !wrap.classList.contains('list-collapsed')) {
+    localStorage.setItem('ai-radar-plist-collapsed', '1');
+    wrap.classList.add('list-collapsed');
+    if (plistBtn) {
+      var cnt = (_pipelineData && _pipelineData.length) || '';
+      plistBtn.textContent = '📂 展开文章列表' + (cnt ? ' (' + cnt + ')' : '');
+    }
+  }
+}
+
 function setPolishPreset(txt) {
   var inp = document.getElementById('polish-instruction-input');
   if (inp) inp.value = txt;
@@ -8026,7 +8078,9 @@ async function runSectionPolish() {
     alert('请先在上方框内选中或粘贴要润色的段落（至少 8 个字）');
     return;
   }
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ Opus 5.5 正在结合上下文自然重写...'; }
+  var modelSel = document.getElementById('polish-model-select');
+  var chosenModel = modelSel ? modelSel.value : 'claude-sonnet-5';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在结合上下文自然重写...'; }
   try {
     var resp = await fetch('/api/polish-section', {
       method: 'POST',
@@ -8035,7 +8089,8 @@ async function runSectionPolish() {
         file: window._currentEditFile || '',
         full_content: window._currentRawMd || '',
         selection: sel,
-        instruction: instInp ? instInp.value.trim() : ''
+        instruction: instInp ? instInp.value.trim() : '',
+        model: chosenModel
       })
     });
     var d = await resp.json();
@@ -8045,7 +8100,7 @@ async function runSectionPolish() {
   } catch (e) {
     alert('局部润色失败：' + (e.message || e));
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '✨ 让 Opus 5.5 重写此段'; }
+    if (btn) { btn.disabled = false; btn.textContent = '✨ 重写此段'; }
   }
 }
 

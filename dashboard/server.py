@@ -3096,13 +3096,15 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         try:
             from openai import OpenAI
             from article.multi_model import (
+                GW_MODEL_BULK,
                 GW_MODEL_WRITER,
                 _is_thinking_model,
                 create_chat_completion,
                 resolve_gateway_credentials,
             )
 
-            model = GW_MODEL_WRITER or "claude-opus-5-5"
+            req_model = (body.get("model") or "").strip()
+            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
             api_key, api_base = resolve_gateway_credentials(model)
             if not api_key:
                 self._json({"ok": False, "error": "写作模型密钥未配置"})
