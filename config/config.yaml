@@ -177,6 +177,31 @@ rss:
       url: "https://www.geekpark.net/rss"
       max_age_days: 2
 
+    - id: "bsky-karpathy"
+      name: "Karpathy (Social)"
+      url: "https://bsky.app/profile/karpathy.bsky.social/rss"
+      max_age_days: 3
+
+    - id: "bsky-emollick"
+      name: "Ethan Mollick (Social)"
+      url: "https://bsky.app/profile/emollick.bsky.social/rss"
+      max_age_days: 3
+
+    - id: "latent-space"
+      name: "Latent Space"
+      url: "https://www.latent.space/feed"
+      max_age_days: 5
+
+    - id: "interconnects"
+      name: "Interconnects AI"
+      url: "https://www.interconnects.ai/feed"
+      max_age_days: 5
+
+    - id: "ahead-of-ai"
+      name: "Ahead of AI"
+      url: "https://magazine.sebastianraschka.com/feed"
+      max_age_days: 7
+
 
 # ===============================================================
 # 4. 报告模式
