@@ -1621,8 +1621,29 @@ def _generate_brief_llm(title: str, url: str = "") -> dict:
         f"标题：{title}"
     )
 
-    # Try models in order: DeepSeek (free/fast) → Gemini Flash → TokenKey Claude
+    # Try models in order: Unified Gateway (Sonnet bulk) → DeepSeek → Gemini Flash → TokenKey Claude
     import httpx
+
+    # 0. Unified Gateway (primary live key)
+    gw_key = os.environ.get("CE_GATEWAY_API_KEY", "")
+    gw_base = os.environ.get("CE_GATEWAY_API_BASE", "https://api.tokenkey.dev/v1").rstrip("/")
+    gw_model = os.environ.get("CE_GATEWAY_BULK_MODEL", "claude-sonnet-5")
+    if gw_key:
+        try:
+            resp = httpx.post(
+                f"{gw_base}/chat/completions",
+                headers={"Authorization": f"Bearer {gw_key}", "Content-Type": "application/json"},
+                json={"model": gw_model, "messages": [{"role": "user", "content": prompt}],
+                      "max_tokens": 600, "temperature": 0.3},
+                timeout=20,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                brief = (data["choices"][0]["message"].get("content") or "").strip()
+                if brief:
+                    return {"brief": brief, "model": gw_model}
+        except Exception as e:
+            print(f"[Brief] Gateway ({gw_model}) failed: {e}")
 
     # 1. Try DeepSeek
     ds_key = os.environ.get("DEEPSEEK_API_KEY", "")
@@ -1771,6 +1792,50 @@ def _launch_analysis_job(topic: str, context: str = "") -> str:
     return job_id
 
 
+def _load_or_prepare_verification_pack(
+    project_id: int | None = None,
+    analysis: dict | None = None,
+    analysis_file: str = "",
+    prepare_if_missing: bool = False,
+) -> tuple[dict, str]:
+    """Load cached source verification pack (or build it on demand) for a project/analysis.
+
+    Returns (verification_pack_dict, resolved_analysis_file). Never raises.
+    """
+    resolved_analysis_file = analysis_file or ""
+    if not resolved_analysis_file and project_id:
+        try:
+            row = _get_project(project_id)
+            if row:
+                resolved_analysis_file = row.get("analysis_file") or ""
+        except Exception:
+            pass
+
+    if not resolved_analysis_file:
+        return {}, ""
+
+    try:
+        from article.source_verification import (
+            prepare_verification_pack,
+            verification_pack_path_for,
+        )
+        vp_path = verification_pack_path_for(resolved_analysis_file)
+        if vp_path.exists():
+            with open(vp_path, "r", encoding="utf-8") as f:
+                return json.load(f), resolved_analysis_file
+        if prepare_if_missing:
+            analysis_obj = analysis
+            if analysis_obj is None and os.path.exists(resolved_analysis_file):
+                with open(resolved_analysis_file, "r", encoding="utf-8") as f:
+                    analysis_obj = json.load(f)
+            if analysis_obj is not None:
+                pack = prepare_verification_pack(analysis_obj, resolved_analysis_file)
+                return pack, resolved_analysis_file
+    except Exception as e:
+        print(f"[Verification] load/prepare failed ({type(e).__name__}: {e})")
+    return {}, resolved_analysis_file
+
+
 def _auto_generate_article(analysis_file: str, project_id: int, topic: str):
     """Auto-generate article after analysis completes (full-auto pipeline)."""
     job_id = f"article_auto_{int(time.time())}"
@@ -1783,6 +1848,14 @@ def _auto_generate_article(analysis_file: str, project_id: int, topic: str):
 
             with open(analysis_file, "r") as f:
                 analysis = _json.load(f)
+
+            # Build or load live source verification pack so the writer receives primary quotes
+            verification_pack, _ = _load_or_prepare_verification_pack(
+                project_id=project_id,
+                analysis=analysis,
+                analysis_file=analysis_file,
+                prepare_if_missing=True,
+            )
 
             # Auto-select top insights (high/medium originality, max 7)
             insights = analysis.get("merged_insights", [])
@@ -1801,7 +1874,11 @@ def _auto_generate_article(analysis_file: str, project_id: int, topic: str):
                     if len(selected) >= 5:
                         break
 
-            result = generate_article(analysis, selected_indexes=selected or None)
+            result = generate_article(
+                analysis,
+                selected_indexes=selected or None,
+                verification_pack=verification_pack or None,
+            )
 
             # 生成配图并嵌入文章
             updated_content, img_results = _generate_and_embed_images(result["content"])
@@ -1840,12 +1917,34 @@ def _auto_review_article(article_file: str, project_id: int, topic: str):
 
     def run():
         try:
-            from article.reviewer import review_article, save_review
+            from article.generator import REVISION_LENGTH_MAX
+            from article.reviewer import evaluate_publish_readiness, review_article, save_review
+            from article.source_verification import attach_review_claims
 
             with open(article_file, "r", encoding="utf-8") as f:
                 article_content = f.read()
             article_title = os.path.basename(article_file).rsplit(".", 1)[0]
-            review = review_article(article_content, article_title=article_title)
+            verification_pack, resolved_analysis_file = _load_or_prepare_verification_pack(
+                project_id=project_id, prepare_if_missing=True,
+            )
+            review = review_article(
+                article_content,
+                article_title=article_title,
+                verification_pack=verification_pack or None,
+            )
+            if verification_pack and isinstance(review, dict):
+                verification_pack = attach_review_claims(
+                    verification_pack, review, resolved_analysis_file or None,
+                )
+            readiness = evaluate_publish_readiness(
+                review if isinstance(review, dict) else {},
+                verification_pack or None,
+                publish_score=8.5,
+                article_length=len(article_content),
+                max_article_length=REVISION_LENGTH_MAX,
+            )
+            if isinstance(review, dict):
+                review["publish_readiness"] = readiness
             review_path = save_review(review, article_file)
 
             score = review.get("overall_score", 0) if isinstance(review, dict) else 0
@@ -1858,21 +1957,21 @@ def _auto_review_article(article_file: str, project_id: int, topic: str):
 
             _update_project(project_id, stage="review",
                             review_file=review_path, review_score=score, review_verdict=verdict)
+            gate_note = "门禁通过" if readiness.get("ready") else f"门禁拦截:{','.join(readiness.get('reasons', []))}"
             _add_project_event(project_id, "auto_review_done",
-                               f"AI审核完成: {score}分/{verdict}")
+                               f"AI审核完成: {score}分/{verdict} ({gate_note})")
 
-            # 高分自动推进，低分自动修订，中间留给人审
-            # 阈值 9.0: 只有真正高分才跳过人审，8.x 都进人审让用户把关
+            # 高分且通过硬门禁才自动推进，否则修订或交给人审
             revise_count = _count_project_events(project_id, "auto_revision_done")
-            if verdict == "publish" and score >= 9.0:
+            if verdict == "publish" and score >= 9.0 and readiness.get("ready"):
                 _update_project(project_id, stage="ready")
                 _add_project_event(project_id, "auto_approved",
-                                   f"高分自动通过: {score}分/{verdict} → 待发布")
+                                   f"高分且门禁通过: {score}分/{verdict} → 待发布")
                 _send_feishu_notification(
                     f"✅ 自动通过: {topic[:30]}",
                     f"**评分**: {score}/10 · **判定**: {verdict}\n**阶段**: 已自动进入待发布",
                 )
-            elif verdict == "revise" and revise_count < 2:
+            elif (verdict == "revise" or not readiness.get("ready")) and verdict != "reject" and revise_count < 2:
                 _add_project_event(project_id, "auto_revise_triggered",
                                    f"自动修订 (第{revise_count+1}轮): {score}分/{verdict}")
                 _auto_revise_article(article_file, review_path, project_id, topic)
@@ -1918,10 +2017,14 @@ def _auto_revise_article(article_file: str, review_file: str, project_id: int, t
                         if line.startswith("title:"):
                             title = line.split(":", 1)[1].strip()
 
+            verification_pack, _ = _load_or_prepare_verification_pack(
+                project_id=project_id, prepare_if_missing=False,
+            )
             result = revise_article(
                 article_content=content,
                 review=review,
                 article_title=title,
+                verification_pack=verification_pack or None,
             )
             revised_path = save_revised_article(result, article_file)
 
@@ -2920,7 +3023,27 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             "只输出翻译结果，不要加额外说明。\n\n" + content
         )
         import httpx
-        # Try DeepSeek → Gemini → TokenKey
+        # Try Unified Gateway → DeepSeek → Gemini → TokenKey
+        gw_key = os.environ.get("CE_GATEWAY_API_KEY", "")
+        gw_base = os.environ.get("CE_GATEWAY_API_BASE", "https://api.tokenkey.dev/v1").rstrip("/")
+        gw_model = os.environ.get("CE_GATEWAY_BULK_MODEL", "claude-sonnet-5")
+        if gw_key:
+            try:
+                resp = httpx.post(
+                    f"{gw_base}/chat/completions",
+                    headers={"Authorization": f"Bearer {gw_key}", "Content-Type": "application/json"},
+                    json={"model": gw_model, "messages": [{"role": "user", "content": prompt}],
+                          "max_tokens": 600, "temperature": 0.3},
+                    timeout=25,
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    translated = (data["choices"][0]["message"].get("content") or "").strip()
+                    if translated:
+                        self._json({"translated": translated, "model": gw_model})
+                        return
+            except Exception as e:
+                print(f"[Translate] Gateway ({gw_model}) failed: {e}")
         ds_key = os.environ.get("DEEPSEEK_API_KEY", "")
         if ds_key:
             try:
@@ -3028,7 +3151,16 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 else:
                     with open(analysis_file, "r", encoding="utf-8") as f:
                         analysis = json.load(f)
-                article = generate_article(analysis, extra_points=extra_points)
+                verification_pack, _ = _load_or_prepare_verification_pack(
+                    project_id=project_id,
+                    analysis_file=analysis_file,
+                    prepare_if_missing=True,
+                )
+                article = generate_article(
+                    analysis,
+                    extra_points=extra_points,
+                    verification_pack=verification_pack or None,
+                )
 
                 # 生成配图并嵌入文章
                 updated_content, img_results = _generate_and_embed_images(article["content"])
@@ -3411,7 +3543,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
         def run():
             try:
-                from article.reviewer import review_article, save_review
+                from article.generator import REVISION_LENGTH_MAX
+                from article.reviewer import evaluate_publish_readiness, review_article, save_review
+                from article.source_verification import attach_review_claims
                 with open(article_file, "r", encoding="utf-8") as f:
                     content = f.read()
                 title = ""
@@ -3423,7 +3557,27 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                                 title = line.split(":", 1)[1].strip()
                         content = parts[2]
 
-                review = review_article(content, title)
+                verification_pack, resolved_analysis_file = _load_or_prepare_verification_pack(
+                    project_id=project_id, prepare_if_missing=True,
+                )
+                review = review_article(
+                    content,
+                    title,
+                    verification_pack=verification_pack or None,
+                )
+                if verification_pack and isinstance(review, dict):
+                    verification_pack = attach_review_claims(
+                        verification_pack, review, resolved_analysis_file or None,
+                    )
+                readiness = evaluate_publish_readiness(
+                    review if isinstance(review, dict) else {},
+                    verification_pack or None,
+                    publish_score=8.5,
+                    article_length=len(content),
+                    max_article_length=REVISION_LENGTH_MAX,
+                )
+                if isinstance(review, dict):
+                    review["publish_readiness"] = readiness
                 review_path = save_review(review, article_file)
                 _running_jobs[job_id] = {
                     "status": "done",
@@ -3484,11 +3638,15 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                             if line.startswith("title:"):
                                 title = line.split(":", 1)[1].strip()
 
+                verification_pack, _ = _load_or_prepare_verification_pack(
+                    project_id=project_id, prepare_if_missing=False,
+                )
                 result = revise_article(
                     article_content=content,
                     review=review,
                     article_title=title,
                     extra_instructions=extra_instructions if extra_instructions else None,
+                    verification_pack=verification_pack or None,
                 )
                 revised_path = save_revised_article(result, article_file)
 
@@ -3595,25 +3753,28 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._json({"error": _safe_err(e)})
 
     def _load_wechat_config(self):
-        """Load WeChat config from env vars (preferred) or content-engine/config.yaml."""
-        # Env vars take priority (more secure, no secrets in image)
-        env_cfg = {
+        """Load WeChat config merging config.yaml defaults with env var overrides."""
+        merged = {}
+        try:
+            import yaml
+            cfg_path = os.path.join(CE_ROOT, "config.yaml")
+            if os.path.exists(cfg_path):
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    merged = yaml.safe_load(f).get("wechat", {}) or {}
+        except Exception as e:
+            print(f"[WeChat Config] Read config.yaml failed: {e}")
+
+        # Env vars take priority
+        env_mappings = {
             "app_id": os.environ.get("WECHAT_APP_ID", ""),
             "app_secret": os.environ.get("WECHAT_APP_SECRET", ""),
             "default_thumb_media_id": os.environ.get("WECHAT_THUMB_MEDIA_ID", ""),
             "author": os.environ.get("WECHAT_AUTHOR", ""),
         }
-        if env_cfg["app_id"] and env_cfg["app_secret"]:
-            return env_cfg
-        # Fallback to config.yaml
-        try:
-            import yaml
-            cfg_path = os.path.join(CE_ROOT, "config.yaml")
-            with open(cfg_path, "r") as f:
-                cfg = yaml.safe_load(f)
-            return cfg.get("wechat", {})
-        except Exception:
-            return {}
+        for k, v in env_mappings.items():
+            if v:
+                merged[k] = v
+        return merged
 
     def _record_metrics(self, body):
         """Record metrics for a published article."""
@@ -4802,6 +4963,16 @@ def _do_competitor_scan():
         results = scan_all_competitor_rss(limit_per=30)
         new_total = sum(r.get("new", 0) for r in results if "new" in r)
         print(f"[Competitor Scan] Scanned {len(results)} feeds, {new_total} new articles")
+        # 公众号付费接口（极致了）默认不自动扣费；显式设置 WECHAT_AUTO_SYNC_ENABLED=1 才随定时同步
+        if os.environ.get("WECHAT_AUTO_SYNC_ENABLED", "0") == "1":
+            try:
+                from article.wechat_provider import sync_configured_wechat_accounts
+                wc_res = sync_configured_wechat_accounts(limit_per_account=5)
+                wc_new = int(wc_res.get("total_imported") or 0)
+                new_total += wc_new
+                print(f"[Competitor Scan] WeChat OA synced: {wc_new} new articles")
+            except Exception as wc_err:
+                print(f"[Competitor Scan] WeChat OA sync skipped: {wc_err}")
         if new_total > 0:
             insights = generate_competitive_insights()
             print(f"[Competitor Scan] Generated {len(insights)} insights")

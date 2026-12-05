@@ -21,9 +21,18 @@ try:
 except OSError as e:
     print(f"[run_crawl] 无法读取 {ENV_PATH}: {e}", file=sys.stderr)
 
-# trendradar 读 AI_API_KEY；.env 里的字段名是 DEEPSEEK_API_KEY
-if not os.environ.get("AI_API_KEY") and os.environ.get("DEEPSEEK_API_KEY"):
-    os.environ["AI_API_KEY"] = os.environ["DEEPSEEK_API_KEY"]
+# 优先走统一网关（CE_GATEWAY_API_KEY + claude-sonnet-5-5），避免直连 DEEPSEEK_API_KEY 401 导致翻译全失败
+if not os.environ.get("AI_API_KEY"):
+    if os.environ.get("CE_GATEWAY_API_KEY"):
+        os.environ["AI_API_KEY"] = os.environ["CE_GATEWAY_API_KEY"]
+        os.environ.setdefault(
+            "AI_API_BASE",
+            os.environ.get("CE_GATEWAY_API_BASE", "https://api.tokenkey.dev/v1"),
+        )
+        bulk_model = os.environ.get("CE_GATEWAY_BULK_MODEL", "claude-sonnet-5")
+        os.environ.setdefault("AI_MODEL", f"openai/{bulk_model}")
+    elif os.environ.get("DEEPSEEK_API_KEY"):
+        os.environ["AI_API_KEY"] = os.environ["DEEPSEEK_API_KEY"]
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 runpy.run_module("trendradar", run_name="__main__")

@@ -137,6 +137,46 @@ rss:
       url: "http://www.ruanyifeng.com/blog/atom.xml"
       max_age_days: 7
 
+    - id: "anthropic-news"
+      name: "Anthropic News"
+      url: "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml"
+      max_age_days: 3
+
+    - id: "deepmind-blog"
+      name: "Google DeepMind"
+      url: "https://deepmind.google/blog/rss.xml"
+      max_age_days: 3
+
+    - id: "huggingface-blog"
+      name: "Hugging Face Blog"
+      url: "https://huggingface.co/blog/feed.xml"
+      max_age_days: 3
+
+    - id: "simon-willison"
+      name: "Simon Willison"
+      url: "https://simonwillison.net/atom/everything/"
+      max_age_days: 2
+
+    - id: "producthunt"
+      name: "Product Hunt"
+      url: "https://www.producthunt.com/feed"
+      max_age_days: 2
+
+    - id: "qbitai"
+      name: "量子位"
+      url: "https://www.qbitai.com/feed"
+      max_age_days: 2
+
+    - id: "infoq-cn"
+      name: "InfoQ"
+      url: "https://www.infoq.cn/feed"
+      max_age_days: 2
+
+    - id: "geekpark"
+      name: "极客公园"
+      url: "https://www.geekpark.net/rss"
+      max_age_days: 2
+
 
 # ===============================================================
 # 4. 报告模式
