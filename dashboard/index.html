@@ -1665,9 +1665,14 @@ button { font-family: inherit; }
       <div id="topic-bench" class="topic-bench">
         <div class="topic-bench-header">
           <h3>&#128204; 选题工作台 <span class="count-badge" id="topic-count">0</span></h3>
-          <button class="btn btn-primary" id="start-analysis-btn" onclick="startAnalysis()" style="display:none">
-            &#9889; 启动多模型分析
-          </button>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button class="btn" id="clear-picks-btn" onclick="clearAllPicks()" style="font-size:12px;color:#dc2626;border-color:#fecaca;background:#fff5f5">
+              &#128465; 全部取消
+            </button>
+            <button class="btn btn-primary" id="start-analysis-btn" onclick="startAnalysis()" style="display:none">
+              &#9889; 启动多模型分析
+            </button>
+          </div>
         </div>
         <div class="topic-items" id="topic-items"></div>
       </div>
@@ -1995,6 +2000,7 @@ function switchView(view) {
   var hideStatsViews = ['analysis', 'overview', 'data', 'picks', 'frameworks', 'competitors', 'comments', 'video', 'console'];
   document.getElementById('stats-row').style.display = hideStatsViews.includes(view) ? 'none' : '';
   document.getElementById('page-meta').style.display = hideStatsViews.includes(view) ? 'none' : '';
+  renderTopicBench();
   renderTags();
   renderContent();
   var titles = { overview:'今日概览', all:'全量资讯', ai:'AI 精选', hot:'热榜', rss:'RSS 订阅', frameworks:'框架提案', picks:'选题池', analysis:'内容生产线', data:'数据追踪', competitors:'竞品监控', comments:'评论助手', video:'视频脚本', console:'全局管控台' };
@@ -2145,6 +2151,14 @@ function removePick(title) {
   renderTopicBench();
 }
 
+function clearAllPicks() {
+  if (!pickedTopics.length) return;
+  pickedTopics = [];
+  localStorage.setItem('ai-radar-picks', '[]');
+  renderContent();
+  renderTopicBench();
+}
+
 function renderTopicBench() {
   var bench = document.getElementById('topic-bench');
   var badge = document.getElementById('picks-badge');
@@ -2153,9 +2167,14 @@ function renderTopicBench() {
     badge.style.display = 'none';
     return;
   }
-  bench.classList.add('visible');
   badge.style.display = '';
   badge.textContent = pickedTopics.length;
+  // 在内容生产线 / 框架提案阅读页面隐藏顶部已选话题托盘，避免挤占正文视野
+  if (currentView === 'analysis' || currentView === 'frameworks') {
+    bench.classList.remove('visible');
+    return;
+  }
+  bench.classList.add('visible');
   document.getElementById('topic-count').textContent = pickedTopics.length;
   document.getElementById('start-analysis-btn').style.display = pickedTopics.length > 0 ? '' : 'none';
   var html = '';
