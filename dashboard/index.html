@@ -289,7 +289,7 @@ button { font-family: inherit; }
   min-height: 100vh;
   min-width: 0;
   transition: margin-left 0.2s ease;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 .main-scroll {
   flex: 1;
@@ -883,7 +883,7 @@ button { font-family: inherit; }
   border-radius: var(--radius);
   margin-bottom: 20px;
   box-shadow: var(--shadow-sm);
-  overflow: hidden;
+  overflow: visible;
 }
 .ai-panel-header {
   display: flex;
@@ -891,6 +891,7 @@ button { font-family: inherit; }
   justify-content: space-between;
   padding: 14px 20px;
   border-bottom: 1px solid var(--border-light);
+  border-radius: var(--radius) var(--radius) 0 0;
   cursor: pointer;
   user-select: none;
 }
@@ -1159,6 +1160,33 @@ button { font-family: inherit; }
   flex: 1;
   min-width: 0;
   padding: 20px 24px 48px;
+}
+/* 审稿双栏：顶部自然随滚，唯独右侧审校共创功能栏固定跟随视口 */
+.article-review-flex {
+  display: flex;
+  gap: 16px;
+  margin-top: 12px;
+  align-items: flex-start;
+}
+.article-right-sticky {
+  width: 344px;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 14px;
+  align-self: flex-start;
+  max-height: calc(100vh - 28px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+.article-right-sticky::-webkit-scrollbar { width: 5px; }
+.article-right-sticky::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+@media (max-width: 980px) {
+  .article-review-flex { flex-direction: column; }
+  .article-right-sticky { position: static; width: 100%; max-height: none; overflow-y: visible; padding-right: 0; }
 }
 @media (max-width: 768px) {
   .pipeline-split {
@@ -2876,6 +2904,14 @@ async function _doReviseArticle(articleFile, reviewFile, projectId, extraInstruc
 }
 
 function showReviewResult(job) {
+  if (currentView === 'analysis' && _currentAnalysisData && _currentAnalysisData._project_id) {
+    var pCont = document.getElementById('pipeline-tab-content');
+    if (pCont) {
+      _loadStageContentForProject(pCont, _currentAnalysisData._project_id, _currentAnalysisData._stage || 'human_review');
+      __toast('✅ 八维总编审核完成，右侧审校栏已刷新', 'success');
+      return;
+    }
+  }
   var container = document.getElementById('ai-panel-container');
   var r = job.result || {};
   var verdictColor = r.verdict === 'publish' ? 'var(--green)' : r.verdict === 'revise' ? 'var(--orange)' : 'var(--red)';
@@ -4497,8 +4533,8 @@ async function _loadStageContentForProject(container, pid, stage) {
         } catch(re) {}
       }
 
-      // 双栏：左文章(可编辑) + 右侧栏(元数据+审核+操作)
-      stageHtml += '<div style="display:flex;gap:16px;margin-top:12px;align-items:flex-start">';
+      // 双栏：左文章(可编辑，顶部信息自然滚走不挡视野) + 右侧栏(独立 sticky 固定常驻)
+      stageHtml += '<div class="article-review-flex">';
 
       window._currentRawMd = _articleContent;
       window._currentEditFile = proj.article_file;
@@ -4555,8 +4591,8 @@ async function _loadStageContentForProject(container, pid, stage) {
       stageHtml += renderMarkdown(_articleContent);
       stageHtml += '</div></div></div>';
 
-      // === 右栏：元数据 + 审核结果 + 操作（可收起进入专注宽屏阅读） ===
-      stageHtml += '<div id="article-right-inspector" style="width:320px;flex-shrink:0;display:' + (_focusReader ? 'none' : 'flex') + ';flex-direction:column;gap:12px;position:sticky;top:16px">';
+      // === 右栏：元数据 + 八维审核结果 + 多轮共创 + 操作（独立 sticky 常驻右侧，可内部滚动） ===
+      stageHtml += '<div id="article-right-inspector" class="article-right-sticky" style="display:' + (_focusReader ? 'none' : 'flex') + '">';
 
       // 1) 基础信息
       stageHtml += '<div style="border:1px solid #e2e8f0;border-radius:10px;background:white;padding:14px">';
@@ -4579,46 +4615,104 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<div id="' + _structId + '" style="display:none"></div>' +
         '</div>';
 
-      // 2) 机审结果
+      // 2) 八维总编机审结果
+      window._currentReviewJson = _revJson || null;
       if (proj.review_file && _revJson) {
+        var _titleIssues = Array.isArray(_revJson.title_heading_issues) ? _revJson.title_heading_issues : [];
+        var _structIssues = Array.isArray(_revJson.structure_logic_issues) ? _revJson.structure_logic_issues : [];
+        var _typoIssues = Array.isArray(_revJson.typo_format_issues) ? _revJson.typo_format_issues : [];
+        var _blockingFacts = _factuals.filter(function(f) { return !f || f.severity !== '✅'; });
+
         stageHtml += '<div style="border:1px solid ' + _verdictColor + '44;border-radius:10px;background:white;padding:14px">';
-        stageHtml += '<div style="font-size:12px;font-weight:700;margin-bottom:8px">🤖 审核结果</div>';
+        stageHtml += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
+          '<div style="font-size:12px;font-weight:700">🤖 八维总编机审报告</div>' +
+          ((_titleIssues.length + _structIssues.length + _typoIssues.length + _sugs.length) > 0
+            ? '<button type="button" onclick="importReviewToCoEdit()" style="border:1px solid #93c5fd;background:#eff6ff;color:#1d4ed8;border-radius:5px;padding:2px 7px;font-size:10.5px;font-weight:600;cursor:pointer" title="将审出的问题一键填入下方多轮共创框">📥 填入共创框</button>'
+            : '') +
+          '</div>';
         // 总分 + 判定
         stageHtml += '<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">';
-        stageHtml += '<div style="font-size:28px;font-weight:800;color:' + _verdictColor + '">' + _score + '<span style="font-size:14px;font-weight:400">/10</span></div>';
-        stageHtml += '<div style="padding:4px 12px;border-radius:8px;background:' + _verdictColor + '15;color:' + _verdictColor + ';font-weight:700;font-size:13px">' + _verdictLabel + '</div>';
+        stageHtml += '<div style="font-size:26px;font-weight:800;color:' + _verdictColor + '">' + _score + '<span style="font-size:13px;font-weight:400">/10</span></div>';
+        stageHtml += '<div style="padding:3px 10px;border-radius:8px;background:' + _verdictColor + '15;color:' + _verdictColor + ';font-weight:700;font-size:12.5px">' + _verdictLabel + '</div>';
+        if (_revJson.review_model) {
+          stageHtml += '<span style="margin-left:auto;font-size:10px;color:#94a3b8">' + escapeHtml(_revJson.review_model) + '</span>';
+        }
         stageHtml += '</div>';
-        // 4 维分数
-        var _dims = [
+
+        // 核心 6 维分数（优先展示新版：文题自洽/结构秩序/逻辑无缺省/字词格式 + 深度/可读性；兼容旧版报告）
+        var _dims = (_revJson.title_alignment_score !== undefined || _revJson.structure_score !== undefined) ? [
+          {k:'title_alignment_score',l:'文题自洽',i:'🎯'}, {k:'structure_score',l:'结构秩序',i:'🏗️'},
+          {k:'logic_rigor_score',l:'逻辑闭环',i:'🧠'}, {k:'format_typo_score',l:'字词格式',i:'✍️'},
+          {k:'depth_score',l:'观点深度',i:'🔬'}, {k:'readability_score',l:'可读节奏',i:'📖'}
+        ] : [
           {k:'style_score',l:'文风',i:'🎨'}, {k:'depth_score',l:'深度',i:'🔬'},
           {k:'breadth_score',l:'广度',i:'🌐'}, {k:'readability_score',l:'可读性',i:'📖'}
         ];
-        stageHtml += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px">';
+        stageHtml += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-bottom:10px">';
         for (var di = 0; di < _dims.length; di++) {
-          var dv = _revJson[_dims[di].k] || 0;
-          var dvColor = dv >= 8 ? '#10b981' : dv >= 6 ? '#f59e0b' : '#ef4444';
-          stageHtml += '<div style="display:flex;align-items:center;gap:6px;padding:6px 8px;background:#f8fafc;border-radius:6px">';
+          var dv = _revJson[_dims[di].k];
+          if (dv === undefined || dv === null) dv = '-';
+          var dvColor = dv >= 8 ? '#10b981' : dv >= 7 ? '#d97706' : (typeof dv === 'number' ? '#ef4444' : '#94a3b8');
+          stageHtml += '<div style="display:flex;align-items:center;gap:5px;padding:5px 7px;background:#f8fafc;border-radius:6px;border:1px solid ' + (typeof dv === 'number' && dv < 7 ? '#fecaca' : '#f1f5f9') + '">';
           stageHtml += '<span style="font-size:11px">' + _dims[di].i + ' ' + _dims[di].l + '</span>';
-          stageHtml += '<span style="margin-left:auto;font-weight:700;color:' + dvColor + '">' + dv + '</span>';
+          stageHtml += '<span style="margin-left:auto;font-weight:700;font-size:12px;color:' + dvColor + '">' + dv + '</span>';
           stageHtml += '</div>';
         }
         stageHtml += '</div>';
 
-        // 改进建议
+        // A) 文题与小标题自洽问题（最高优红牌）
+        if (_titleIssues.length > 0) {
+          stageHtml += '<div style="font-size:11px;font-weight:700;color:#b91c1c;margin:6px 0 4px">🚨 文题与小标题偏差 (' + _titleIssues.length + ')</div>';
+          for (var ti2 = 0; ti2 < Math.min(_titleIssues.length, 4); ti2++) {
+            var tit = _titleIssues[ti2] || {};
+            stageHtml += '<div style="font-size:11px;padding:6px 8px;margin-bottom:4px;background:#fef2f2;border-radius:5px;border-left:3px solid #ef4444;line-height:1.5">' +
+              (tit.heading ? '<div style="font-weight:700;color:#991b1b">「' + escapeHtml(tit.heading) + '」</div>' : '') +
+              '<div style="color:#7f1d1d">' + escapeHtml(tit.issue || '') + '</div>' +
+              (tit.fix ? '<div style="color:#15803d;margin-top:2px;font-weight:600">👉 建议：' + escapeHtml(tit.fix) + '</div>' : '') +
+              '</div>';
+          }
+        }
+
+        // B) 结构秩序、逻辑缺省与配图指代问题
+        if (_structIssues.length > 0) {
+          stageHtml += '<div style="font-size:11px;font-weight:700;color:#7c2d12;margin:6px 0 4px">🧩 结构、逻辑缺省与配图指代 (' + _structIssues.length + ')</div>';
+          for (var sli = 0; sli < Math.min(_structIssues.length, 5); sli++) {
+            var sit = _structIssues[sli] || {};
+            stageHtml += '<div style="font-size:11px;padding:6px 8px;margin-bottom:4px;background:#fff7ed;border-radius:5px;border-left:3px solid #f97316;line-height:1.5">' +
+              '<div style="font-weight:700;color:#9a3412">[' + escapeHtml(sit.type || '结构/逻辑') + '] ' + escapeHtml(sit.location || '') + '</div>' +
+              '<div style="color:#7c2d12">' + escapeHtml(sit.issue || '') + '</div>' +
+              (sit.fix ? '<div style="color:#1e40af;margin-top:2px">💡 ' + escapeHtml(sit.fix) + '</div>' : '') +
+              '</div>';
+          }
+        }
+
+        // C) 错别字、算账与排版格式缺陷
+        if (_typoIssues.length > 0) {
+          stageHtml += '<div style="font-size:11px;font-weight:700;color:#6d28d9;margin:6px 0 4px">🔤 错别字、算账与格式隐患 (' + _typoIssues.length + ')</div>';
+          for (var tpi = 0; tpi < Math.min(_typoIssues.length, 5); tpi++) {
+            var tpit = _typoIssues[tpi] || {};
+            stageHtml += '<div style="font-size:11px;padding:5px 8px;margin-bottom:4px;background:#faf5ff;border-radius:5px;border-left:3px solid #8b5cf6;line-height:1.5">' +
+              '<span style="font-weight:700;color:#5b21b6">[' + escapeHtml(tpit.type || '格式/字词') + ']</span> ' +
+              (tpit.text ? '<code style="font-size:10.5px;background:#f3e8ff;padding:0 4px;border-radius:3px">' + escapeHtml(String(tpit.text).substring(0, 60)) + '</code> ' : '') +
+              '<span style="color:#334155">→ ' + escapeHtml(tpit.fix || '') + '</span></div>';
+          }
+        }
+
+        // D) 优先修改建议
         if (_sugs.length > 0) {
-          stageHtml += '<div style="font-size:11px;font-weight:600;color:#92400e;margin-bottom:4px">💡 改进建议 (' + _sugs.length + ')</div>';
-          for (var si3 = 0; si3 < Math.min(_sugs.length, 6); si3++) {
+          stageHtml += '<div style="font-size:11px;font-weight:600;color:#92400e;margin:6px 0 4px">💡 综合修改清单 (' + _sugs.length + ')</div>';
+          for (var si3 = 0; si3 < Math.min(_sugs.length, 5); si3++) {
             var sg3 = _sugs[si3];
             var sgTxt = typeof sg3 === 'string' ? sg3 : (sg3.suggestion || sg3.point || JSON.stringify(sg3));
             stageHtml += '<div style="font-size:11px;padding:5px 8px;margin-bottom:3px;background:#fef3c7;border-radius:4px;border-left:2px solid #fbbf24;line-height:1.5">' + escapeHtml(sgTxt.substring(0, 200)) + '</div>';
           }
         }
-        // 事实问题
-        if (_factuals.length > 0) {
-          stageHtml += '<div style="font-size:11px;font-weight:600;color:#ef4444;margin:6px 0 4px">⚠️ 事实核查 (' + _factuals.length + ')</div>';
-          for (var fi3 = 0; fi3 < Math.min(_factuals.length, 4); fi3++) {
-            var fi3t = _factuals[fi3];
-            var fTxt = typeof fi3t === 'string' ? fi3t : (fi3t.issue || fi3t.description || JSON.stringify(fi3t));
+        // E) 待核实/存疑事实问题（仅展示非 ✅ 项，避免正常确认项刷屏）
+        if (_blockingFacts.length > 0) {
+          stageHtml += '<div style="font-size:11px;font-weight:600;color:#ef4444;margin:6px 0 4px">⚠️ 事实与口径核查 (' + _blockingFacts.length + ')</div>';
+          for (var fi3 = 0; fi3 < Math.min(_blockingFacts.length, 4); fi3++) {
+            var fi3t = _blockingFacts[fi3];
+            var fTxt = typeof fi3t === 'string' ? fi3t : ((fi3t.severity ? fi3t.severity + ' ' : '') + (fi3t.issue || fi3t.description || JSON.stringify(fi3t)));
             stageHtml += '<div style="font-size:11px;padding:5px 8px;margin-bottom:3px;background:#fef2f2;border-radius:4px;border-left:2px solid #ef4444;line-height:1.5">' + escapeHtml(fTxt.substring(0, 200)) + '</div>';
           }
         }
@@ -8189,6 +8283,33 @@ async function applyPolishedSection() {
 
 /* ── Multi-turn Co-Editing Chat & Version History Time Machine ─── */
 window._coeditPollTimer = null;
+
+function importReviewToCoEdit() {
+  var r = window._currentReviewJson || {};
+  var lines = [];
+  var idx = 1;
+  (r.title_heading_issues || []).slice(0, 3).forEach(function(it) {
+    lines.push((idx++) + '. 【标题校准】将标题「' + (it.heading || '') + '」修正（原因：' + (it.issue || '') + (it.fix ? '；建议改为：' + it.fix : '') + '）');
+  });
+  (r.structure_logic_issues || []).slice(0, 4).forEach(function(it) {
+    lines.push((idx++) + '. 【' + (it.type || '结构/逻辑') + '·' + (it.location || '') + '】' + (it.issue || '') + (it.fix ? ' → ' + it.fix : ''));
+  });
+  (r.typo_format_issues || []).slice(0, 4).forEach(function(it) {
+    lines.push((idx++) + '. 【' + (it.type || '字词格式') + '】将「' + (it.text || '') + '」修正：' + (it.fix || ''));
+  });
+  if (lines.length === 0) {
+    (r.revision_suggestions || []).slice(0, 5).forEach(function(s) {
+      var txt = typeof s === 'string' ? s : (s.suggestion || '');
+      if (txt) lines.push((idx++) + '. ' + txt);
+    });
+  }
+  var inp = document.getElementById('coedit-chat-input');
+  if (!inp) return;
+  inp.value = lines.join('\n');
+  inp.focus();
+  inp.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  __toast('📥 已将机审问题填入共创框，你可增删调整后执行修改', 'info');
+}
 
 async function loadArticleVersions(pid, articleFile) {
   var listEl = document.getElementById('coedit-versions-list');

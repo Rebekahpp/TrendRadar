@@ -3151,6 +3151,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
             if project_id:
                 try:
+                    m_h1 = re.search(r"^#\s+(.+)$", cleaned_body, re.M)
+                    if m_h1:
+                        _update_project(int(project_id), article_title=m_h1.group(1).strip())
                     _record_article_revision(
                         int(project_id),
                         cleaned_body.strip(),
@@ -3369,13 +3372,15 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 summary_str = "\n".join(str(x) for x in summary_list) if isinstance(summary_list, list) else str(summary_list)
 
                 out_fm = ""
+                m_h1 = re.search(r"^#\s+(.+)$", new_md, re.M)
                 if fm_block:
                     fm_inner = re.sub(r"word_count:\s*\d+", f"word_count: {len(new_md)}", fm_block[3:-3])
+                    if m_h1:
+                        fm_inner = re.sub(r"^title:.*$", f"title: {m_h1.group(1).strip()}", fm_inner, flags=re.M)
                     out_fm = f"---{fm_inner}---\n\n"
                 with open(fpath, "w", encoding="utf-8") as wf:
                     wf.write(out_fm + new_md + "\n")
 
-                m_h1 = re.search(r"^#\s+(.+)$", new_md, re.M)
                 if m_h1:
                     _update_project(project_id, article_title=m_h1.group(1).strip())
 
@@ -4142,13 +4147,21 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 with open(article_file, "r", encoding="utf-8") as f:
                     content = f.read()
                 title = ""
-                if "---" in content:
-                    parts = content.split("---", 2)
+                if content.lstrip().startswith("---"):
+                    parts = content.lstrip().split("---", 2)
                     if len(parts) >= 3:
                         for line in parts[1].split("\n"):
                             if line.startswith("title:"):
                                 title = line.split(":", 1)[1].strip()
                         content = parts[2]
+                if not title and project_id:
+                    proj_row = _get_project(project_id)
+                    if proj_row:
+                        title = (proj_row.get("article_title") or proj_row.get("topic") or "").strip()
+                if not title:
+                    h1_m = re.search(r"^#\s+(.+)$", content, flags=re.MULTILINE)
+                    if h1_m:
+                        title = h1_m.group(1).strip()
 
                 verification_pack, resolved_analysis_file = _load_or_prepare_verification_pack(
                     project_id=project_id, prepare_if_missing=True,
@@ -4183,7 +4196,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 if project_id:
                     verdict = review.get("verdict", "unknown") if isinstance(review, dict) else "unknown"
                     score = review.get("overall_score", 0) if isinstance(review, dict) else 0
-                    _update_project(project_id, stage="review",
+                    cur_proj = _get_project(project_id) or {}
+                    keep_stage = "human_review" if cur_proj.get("stage") == "human_review" else "review"
+                    _update_project(project_id, stage=keep_stage,
                                     review_file=review_path,
                                     review_score=score,
                                     review_verdict=verdict)
