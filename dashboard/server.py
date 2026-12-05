@@ -2966,12 +2966,43 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         days = int(body.get("days") or 14)
         count = max(1, min(10, int(body.get("count") or 5)))
         use_llm = bool(body.get("use_llm", True))
-        try:
-            from article.framework_engine import generate_framework_proposals
-            res = generate_framework_proposals(days=days, count=count, use_llm=use_llm, save=True)
-            self._json({"ok": True, **res})
-        except Exception as e:
-            self._json({"ok": False, "error": _safe_err(e)})
+        run_async = bool(body.get("async", True))
+
+        if not run_async:
+            try:
+                from article.framework_engine import generate_framework_proposals
+                res = generate_framework_proposals(days=days, count=count, use_llm=use_llm, save=True)
+                self._json({"ok": True, **res})
+            except Exception as e:
+                self._json({"ok": False, "error": _safe_err(e)})
+            return
+
+        job_id = f"fw_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        _running_jobs[job_id] = {
+            "status": "running",
+            "type": "framework_proposals",
+            "days": days,
+            "count": count,
+        }
+
+        def _worker():
+            try:
+                from article.framework_engine import generate_framework_proposals
+                res = generate_framework_proposals(days=days, count=count, use_llm=use_llm, save=True)
+                _running_jobs[job_id] = {
+                    "status": "done",
+                    "type": "framework_proposals",
+                    "result": res,
+                }
+            except Exception as e:
+                _running_jobs[job_id] = {
+                    "status": "error",
+                    "type": "framework_proposals",
+                    "error": _safe_err(e),
+                }
+
+        threading.Thread(target=_worker, daemon=True).start()
+        self._json({"ok": True, "job_id": job_id, "status": "running"})
 
     def _handle_login(self, body):
         """Cookie session login (Stage 2.5)."""

@@ -1589,6 +1589,10 @@ button { font-family: inherit; }
       </div>
       <div class="nav-group">
         <div class="nav-group-title">工作台</div>
+        <div class="nav-item" data-view="frameworks">
+          <span class="icon">&#129513;</span>框架提案
+          <span class="badge" id="frameworks-badge" style="display:none;background:#eff6ff;color:#2563eb">0</span>
+        </div>
         <div class="nav-item" data-view="picks">
           <span class="icon">&#128204;</span>选题池
           <span class="badge" id="picks-badge" style="display:none">0</span>
@@ -1966,7 +1970,10 @@ function bindNavClicks() {
       currentTag = null;
       renderTags();
       renderContent();
-      var titles = { all:'全量资讯', ai:'AI 精选', hot:'热榜', rss:'RSS 订阅', picks:'选题池', analysis:'内容生产线', data:'数据追踪', competitors:'竞品监控', comments:'评论助手', video:'视频脚本', console:'全局管控台' };
+      var hideStatsClick = ['analysis', 'overview', 'data', 'picks', 'frameworks', 'competitors', 'comments', 'video', 'console'];
+      document.getElementById('stats-row').style.display = hideStatsClick.includes(currentView) ? 'none' : '';
+      document.getElementById('page-meta').style.display = hideStatsClick.includes(currentView) ? 'none' : '';
+      var titles = { all:'全量资讯', ai:'AI 精选', hot:'热榜', rss:'RSS 订阅', frameworks:'框架提案', picks:'选题池', analysis:'内容生产线', data:'数据追踪', competitors:'竞品监控', comments:'评论助手', video:'视频脚本', console:'全局管控台' };
       document.getElementById('page-title').textContent =
         titles[currentView] || currentView.replace('source:','').replace('feed:','');
     };
@@ -1980,17 +1987,17 @@ function switchView(view) {
   currentView = view;
   currentTag = null;
   // 恢复 stats-row 和 meta 的显示（analysis/overview 页面会自行隐藏）
-  var hideStatsViews = ['analysis', 'overview', 'data', 'picks', 'competitors', 'comments', 'video', 'console'];
+  var hideStatsViews = ['analysis', 'overview', 'data', 'picks', 'frameworks', 'competitors', 'comments', 'video', 'console'];
   document.getElementById('stats-row').style.display = hideStatsViews.includes(view) ? 'none' : '';
   document.getElementById('page-meta').style.display = hideStatsViews.includes(view) ? 'none' : '';
   renderTags();
   renderContent();
-  var titles = { overview:'今日概览', all:'全量资讯', ai:'AI 精选', hot:'热榜', rss:'RSS 订阅', picks:'选题池', analysis:'内容生产线', data:'数据追踪', competitors:'竞品监控', comments:'评论助手', video:'视频脚本', console:'全局管控台' };
+  var titles = { overview:'今日概览', all:'全量资讯', ai:'AI 精选', hot:'热榜', rss:'RSS 订阅', frameworks:'框架提案', picks:'选题池', analysis:'内容生产线', data:'数据追踪', competitors:'竞品监控', comments:'评论助手', video:'视频脚本', console:'全局管控台' };
   document.getElementById('page-title').textContent = titles[view] || view;
 }
 
 function renderTags() {
-  if (['picks','analysis','overview','data','competitors','comments','video','console'].includes(currentView)) {
+  if (['picks','frameworks','analysis','overview','data','competitors','comments','video','console'].includes(currentView)) {
     document.getElementById('tags-bar').innerHTML = '';
     return;
   }
@@ -5255,6 +5262,11 @@ function renderContent() {
     renderTopicPool();
     return;
   }
+  if (currentView === 'frameworks') {
+    document.getElementById('ai-panel-container').innerHTML = '';
+    renderFrameworkProposals();
+    return;
+  }
   if (currentView === 'video') {
     document.getElementById('ai-panel-container').innerHTML = '';
     renderVideoWorkbench();
@@ -6010,8 +6022,8 @@ function switchWorkstation() {
 
 function updateNavVisibility() {
   var navItems = document.querySelectorAll('.nav-item[data-view]');
-  var wechatViews = ['overview','all','ai','hot','rss','picks','analysis','data','competitors','comments','console'];
-  var videoViews = ['overview','all','ai','hot','rss','picks','video','console'];
+  var wechatViews = ['overview','all','ai','hot','rss','frameworks','picks','analysis','data','competitors','comments','console'];
+  var videoViews = ['overview','all','ai','hot','rss','frameworks','picks','video','console'];
   var allViews = null;
   navItems.forEach(function(el) {
     var view = el.getAttribute('data-view');
@@ -6660,6 +6672,8 @@ async function renderOverview() {
 
     // 系统状态提示（异步加载）
     html += '<div id="overview-health-tip"></div>';
+    // 框架前置提案快捷条（异步填充）
+    html += '<div id="overview-fw-strip" style="margin-bottom:16px"></div>';
 
     // 今日关键指标
     html += '<div class="stats-row" style="margin-bottom:20px">' +
@@ -6994,6 +7008,7 @@ async function renderTopicPool() {
 }
 
 async function loadOverviewHealthTip() {
+  if (typeof _loadOverviewFrameworkStrip === 'function') _loadOverviewFrameworkStrip();
   var el = document.getElementById('overview-health-tip');
   if (!el) return;
   try {
@@ -7430,6 +7445,357 @@ async function analyzeCuratedItem(topic, context){
     alert('请求失败：' + (e.message || e));
   }
 }
+</script>
+<script>
+/* ── Framework Proposals & 108-Framework Library View ───────────────── */
+window._fwProposalsData = null;
+window._fwLibraryCache = null;
+window._fwDrawerOpen = false;
+window._fwPollTimer = null;
+
+function _escFw(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function _updateFrameworksBadge(count) {
+  var b = document.getElementById('frameworks-badge');
+  if (!b) return;
+  if (count > 0) {
+    b.style.display = '';
+    b.textContent = count;
+  } else {
+    b.style.display = 'none';
+  }
+}
+
+async function _loadOverviewFrameworkStrip() {
+  try {
+    var resp = await fetch('/api/framework-proposals');
+    var d = await resp.json();
+    var props = (d && d.proposals) || [];
+    _updateFrameworksBadge(props.length);
+    var strip = document.getElementById('overview-fw-strip');
+    if (!strip) return;
+    if (!props.length) {
+      strip.innerHTML = '<div style="padding:12px 16px;border-radius:10px;background:linear-gradient(135deg,#eff6ff,#f8fafc);border:1px solid #bfdbfe;display:flex;align-items:center;justify-content:space-between;gap:12px">' +
+        '<div><div style="font-size:14px;font-weight:700;color:#1e3a8a">🧩 108 框架前置提案引擎已就绪</div>' +
+        '<div style="font-size:12px;color:#475569;margin-top:2px">从近 14 天全量资讯跨源提炼原创框架与反常识选题，不再靠单条热点拼凑。</div></div>' +
+        '<button class="btn btn-primary" style="white-space:nowrap;font-size:12px" onclick="switchView(\'frameworks\')">进入框架提案 →</button></div>';
+      return;
+    }
+    var pills = props.slice(0, 5).map(function(p) {
+      return '<span style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;background:#fff;border:1px solid #bfdbfe;font-size:12px;color:#1e40af;font-weight:600">' +
+        '<span style="color:#64748b;font-weight:500">' + _escFw(p.proposal_id || '') + '</span>' + _escFw(p.framework_name || '') + '</span>';
+    }).join(' ');
+    strip.innerHTML = '<div style="padding:14px 16px;border-radius:10px;background:linear-gradient(135deg,#eff6ff,#f8fafc);border:1px solid #bfdbfe">' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px">' +
+      '<div><span style="font-size:14px;font-weight:700;color:#1e3a8a">🧩 最新跨资讯原创框架提案（' + props.length + ' 份）</span>' +
+      '<span style="font-size:12px;color:#64748b;margin-left:8px">扫描近 ' + (d.days_scanned || 14) + ' 天 ' + (d.corpus_size || 0) + ' 条资讯 · 108 框架库 · ' + _escFw(d.model || '') + '</span></div>' +
+      '<button class="btn btn-primary" style="font-size:12px;white-space:nowrap" onclick="switchView(\'frameworks\')">查看完整论点与开写 →</button></div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap">' + pills + '</div></div>';
+  } catch (e) {}
+}
+
+async function renderFrameworkProposals() {
+  var content = document.getElementById('content');
+  content.innerHTML = '<div style="padding:36px;text-align:center;color:var(--text-muted)">正在加载 108 框架库与最新跨资讯提案...</div>';
+  try {
+    var resp = await fetch('/api/framework-proposals');
+    var data = await resp.json();
+    window._fwProposalsData = data;
+    var proposals = (data && data.proposals) || [];
+    _updateFrameworksBadge(proposals.length);
+    _paintFrameworkProposalsView(data);
+  } catch (e) {
+    content.innerHTML = '<div class="empty-state"><div class="icon">⚠️</div><p>加载框架提案失败：' + _escFw(e.message || e) + '</p></div>';
+  }
+}
+
+function _paintFrameworkProposalsView(data) {
+  var content = document.getElementById('content');
+  var proposals = (data && data.proposals) || [];
+  var topMatches = (data && data.top_framework_matches) || [];
+
+  var html = '';
+  // Top control header
+  html += '<div style="background:#fff;border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-bottom:16px">';
+  html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap">';
+  html += '<div><h3 style="margin:0;font-size:18px;display:flex;align-items:center;gap:8px">🧩 跨资讯原创框架提案 <span style="font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:#eff6ff;color:#1d4ed8">108 框架库 · 9 大类</span></h3>';
+  html += '<div style="font-size:12px;color:var(--text-muted);margin-top:6px">先跨多日热榜 / 21 路 RSS / 竞品公众号 / 精选群投喂做结构共振，再提炼反常识论点、可复用工具与批量样本计划，让你先选骨头、注入一线体感再开写。</div></div>';
+  html += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
+  html += '<select id="fw-days-select" style="padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;background:#fff">' +
+    '<option value="7">近 7 天</option><option value="14" selected>近 14 天</option><option value="30">近 30 天</option></select>';
+  html += '<button id="fw-regen-btn" class="btn btn-primary" style="font-size:12px;padding:7px 14px" onclick="regenerateFrameworkProposals()">✨ 重新扫描提炼 5 份提案</button>';
+  html += '<button class="btn" style="font-size:12px;padding:7px 12px" onclick="toggleFrameworkLibraryDrawer()">📚 ' + (window._fwDrawerOpen ? '收起' : '浏览') + ' 108 框架库</button>';
+  html += '</div></div>';
+
+  // Run metadata strip
+  if (data && proposals.length) {
+    html += '<div style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--border);display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:#475569">';
+    html += '<span>🕒 生成时间：<strong>' + _escFw(data.generated_at || '') + '</strong></span>';
+    html += '<span>📰 扫描语料：<strong>' + (data.corpus_size || 0) + '</strong> 条（近 ' + (data.days_scanned || 14) + ' 天）</span>';
+    html += '<span>🎯 高共振命中：<strong>' + (data.matched_framework_count || topMatches.length) + '</strong> 个框架</span>';
+    html += '<span>🤖 综合模型：<strong>' + _escFw(data.model || 'claude-opus-5-5') + '</strong></span>';
+    html += '</div>';
+    if (topMatches.length) {
+      html += '<div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">';
+      html += '<span style="font-size:11px;color:#64748b">本期高共振框架：</span>';
+      topMatches.slice(0, 8).forEach(function(m) {
+        html += '<span style="font-size:11px;padding:2px 8px;border-radius:6px;background:#f1f5f9;color:#334155" title="命中 ' + (m.hit_count || 0) + ' 条资讯">' +
+          _escFw(m.id) + ' ' + _escFw((m.name || '').split('（')[0]) + ' (' + (m.hit_count || 0) + ')</span>';
+      });
+      html += '</div>';
+    }
+  }
+  html += '<div id="fw-regen-status" style="margin-top:10px;display:none"></div>';
+  html += '</div>';
+
+  // Collapsible 108-framework browser drawer
+  html += '<div id="fw-library-drawer" style="display:' + (window._fwDrawerOpen ? 'block' : 'none') + ';margin-bottom:16px"></div>';
+
+  // Proposal cards
+  if (!proposals.length) {
+    html += '<div class="empty-state" style="background:#fff;border:1px solid var(--border);border-radius:12px;padding:48px 20px">' +
+      '<div class="icon">🧩</div><p style="font-weight:600;margin-bottom:6px">还没有生成框架提案</p>' +
+      '<p style="font-size:12px;color:var(--text-muted);margin-bottom:16px">点击右上角「✨ 重新扫描提炼 5 份提案」，模型会跨近 14 天全量资讯匹配 108 个结构框架生成原创提案。</p>' +
+      '<button class="btn btn-primary" onclick="regenerateFrameworkProposals()">立即扫描生成</button></div>';
+  } else {
+    html += '<div style="display:flex;flex-direction:column;gap:18px">';
+    proposals.forEach(function(p, idx) {
+      var fwIds = (p.source_framework_ids || []).join(' + ');
+      var outline = p.section_outline || [];
+      var prompts = p.founder_prompts || [];
+      var sources = p.matched_sources || [];
+
+      html += '<div style="background:#fff;border:1px solid #dbeafe;border-radius:14px;padding:20px 22px;box-shadow:0 1px 4px rgba(15,23,42,0.04)">';
+
+      // Card header
+      html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:10px">';
+      html += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
+      html += '<span style="padding:3px 9px;border-radius:6px;background:#1d4ed8;color:#fff;font-size:12px;font-weight:700">' + _escFw(p.proposal_id || ('P' + (idx + 1))) + '</span>';
+      html += '<span style="padding:3px 10px;border-radius:999px;background:#eff6ff;color:#1e40af;font-size:13px;font-weight:700;border:1px solid #bfdbfe">' + _escFw(p.framework_name || '') + '</span>';
+      html += '<span style="font-size:12px;color:#64748b">' + _escFw(p.category || '') + (fwIds ? ' · ' + _escFw(fwIds) : '') + '</span>';
+      html += '</div></div>';
+
+      // Working title
+      html += '<h4 style="margin:0 0 14px 0;font-size:17px;line-height:1.45;color:#0f172a">' + _escFw(p.working_title || '') + '</h4>';
+
+      // Core contrarian thesis
+      html += '<div style="padding:12px 14px;border-radius:10px;background:#fffbeb;border-left:4px solid #f59e0b;margin-bottom:12px">';
+      html += '<div style="font-size:12px;font-weight:700;color:#92400e;margin-bottom:4px">💡 核心反常识论点</div>';
+      html += '<div style="font-size:13.5px;line-height:1.65;color:#451a03">' + _escFw(p.contrarian_thesis || '') + '</div></div>';
+
+      // 2-col grid: Reusable tool + News hook
+      html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:12px">';
+      html += '<div style="padding:12px 14px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0">' +
+        '<div style="font-size:12px;font-weight:700;color:#1e293b;margin-bottom:5px">🛠️ 可复用分析工具 / 判据</div>' +
+        '<div style="font-size:13px;line-height:1.6;color:#334155">' + _escFw(p.reusable_tool || '') + '</div></div>';
+      html += '<div style="padding:12px 14px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0">' +
+        '<div style="font-size:12px;font-weight:700;color:#1e293b;margin-bottom:5px">🔥 时事钩子（多源新闻串联）</div>' +
+        '<div style="font-size:13px;line-height:1.6;color:#334155">' + _escFw(p.news_hook || '') + '</div></div>';
+      html += '</div>';
+
+      // Dataset & visual evidence plan
+      html += '<div style="padding:12px 14px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;margin-bottom:12px">';
+      html += '<div style="font-size:12px;font-weight:700;color:#166534;margin-bottom:5px">📊 支撑论据：批量样本表与配图计划</div>';
+      html += '<div style="font-size:13px;line-height:1.65;color:#14532d">' + _escFw(p.sample_dataset_plan || '') + '</div></div>';
+
+      // Section outline
+      if (outline.length) {
+        html += '<div style="padding:12px 14px;border-radius:10px;background:#fafbfc;border:1px solid #e5e7eb;margin-bottom:12px">';
+        html += '<div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:6px">📑 文章展开结构</div>';
+        html += '<div style="display:flex;flex-direction:column;gap:4px;font-size:13px;color:#334155">';
+        outline.forEach(function(sec) {
+          html += '<div>' + _escFw(sec) + '</div>';
+        });
+        html += '</div></div>';
+      }
+
+      // Matched sources pills
+      if (sources.length) {
+        html += '<div style="margin-bottom:14px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">';
+        html += '<span style="font-size:11px;color:#64748b">关联资讯：</span>';
+        sources.forEach(function(s) {
+          html += '<span style="font-size:11px;padding:2px 8px;border-radius:6px;background:#f1f5f9;color:#475569;border:1px solid #e2e8f0">' +
+            _escFw(s.title || '') + (s.source ? ' · ' + _escFw(s.source) : '') + '</span>';
+        });
+        html += '</div>';
+      }
+
+      // Founder perspective injection & Launch button
+      html += '<div style="padding:14px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe">';
+      html += '<div style="font-size:12px;font-weight:700;color:#1e3a8a;margin-bottom:6px">✍️ 待你注入的一线视角（让文章长出人类主创的骨头）</div>';
+      if (prompts.length) {
+        html += '<ul style="margin:0 0 10px 18px;padding:0;font-size:12.5px;line-height:1.6;color:#1e40af">';
+        prompts.forEach(function(q) {
+          html += '<li style="margin-bottom:3px">' + _escFw(q) + '</li>';
+        });
+        html += '</ul>';
+      }
+      html += '<textarea id="fw-note-' + idx + '" rows="2" placeholder="可选：粘贴 1~3 句你在创业/业务一线看到的真实案例、数据体感或反驳意见，系统会自动注入这篇文章的论证主线..." style="width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #93c5fd;border-radius:8px;font-size:13px;font-family:inherit;resize:vertical;background:#fff"></textarea>';
+      html += '<div style="margin-top:10px;display:flex;justify-content:flex-end;gap:8px">' +
+        '<button class="btn btn-primary" style="font-size:12.5px;padding:7px 16px" onclick="launchProposalWriting(' + idx + ')">🚀 采用此框架并启动多模型写作</button></div>';
+      html += '</div>';
+
+      html += '</div>';
+    });
+    html += '</div>';
+  }
+
+  content.innerHTML = html;
+  if (window._fwDrawerOpen) _renderFrameworkLibraryDrawer();
+}
+
+async function toggleFrameworkLibraryDrawer() {
+  window._fwDrawerOpen = !window._fwDrawerOpen;
+  var drawer = document.getElementById('fw-library-drawer');
+  if (!drawer) return;
+  drawer.style.display = window._fwDrawerOpen ? 'block' : 'none';
+  if (window._fwDrawerOpen) {
+    await _renderFrameworkLibraryDrawer();
+  }
+}
+
+async function _renderFrameworkLibraryDrawer() {
+  var drawer = document.getElementById('fw-library-drawer');
+  if (!drawer) return;
+  if (!window._fwLibraryCache) {
+    drawer.innerHTML = '<div style="background:#fff;border:1px solid var(--border);border-radius:12px;padding:20px;text-align:center;color:var(--text-muted);font-size:13px">正在加载 108 个结构框架...</div>';
+    try {
+      var r = await fetch('/api/frameworks');
+      window._fwLibraryCache = await r.json();
+    } catch (e) {
+      drawer.innerHTML = '<div style="color:#dc2626;padding:12px">加载框架库失败：' + _escFw(e.message || e) + '</div>';
+      return;
+    }
+  }
+  var lib = window._fwLibraryCache || {};
+  var cats = lib.categories || [];
+  var catOpts = '<option value="">全部 9 大类 (' + (lib.total_frameworks || 108) + ')</option>' +
+    cats.map(function(c) { return '<option value="' + _escFw(c) + '">' + _escFw(c) + '</option>'; }).join('');
+  drawer.innerHTML = '<div style="background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:16px 18px">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">' +
+    '<strong style="font-size:14px">📚 108 个结构性写作框架特征库</strong>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+    '<select id="fw-lib-cat" onchange="filterFrameworkLibrary()" style="padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px">' + catOpts + '</select>' +
+    '<input id="fw-lib-q" oninput="filterFrameworkLibrary()" placeholder="搜框架名 / 关键词 / 追问..." style="padding:5px 10px;border:1px solid var(--border);border-radius:6px;font-size:12px;width:210px">' +
+    '</div></div>' +
+    '<div id="fw-lib-list" style="max-height:380px;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px"></div></div>';
+  filterFrameworkLibrary();
+}
+
+function filterFrameworkLibrary() {
+  var listEl = document.getElementById('fw-lib-list');
+  if (!listEl || !window._fwLibraryCache) return;
+  var cat = (document.getElementById('fw-lib-cat') || {}).value || '';
+  var q = ((document.getElementById('fw-lib-q') || {}).value || '').trim().toLowerCase();
+  var items = (window._fwLibraryCache.frameworks || []).filter(function(f) {
+    if (cat && f.category !== cat) return false;
+    if (!q) return true;
+    var hay = [f.id, f.name, f.category, f.core_question, (f.trigger_keywords || []).join(' '), f.benchmark_style].join(' ').toLowerCase();
+    return hay.indexOf(q) !== -1;
+  });
+  if (!items.length) {
+    listEl.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-muted);font-size:13px">没有匹配的框架</div>';
+    return;
+  }
+  listEl.innerHTML = items.map(function(f) {
+    var kws = (f.trigger_keywords || []).slice(0, 6).map(function(k) {
+      return '<span style="font-size:10px;padding:1px 6px;border-radius:4px;background:#f1f5f9;color:#475569">' + _escFw(k) + '</span>';
+    }).join(' ');
+    return '<div style="padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#fafbfc">' +
+      '<div style="display:flex;justify-content:space-between;gap:6px;margin-bottom:4px">' +
+      '<span style="font-size:11px;font-weight:700;color:#2563eb">' + _escFw(f.id) + '</span>' +
+      '<span style="font-size:10px;color:#64748b">' + _escFw(f.category) + '</span></div>' +
+      '<div style="font-size:13px;font-weight:700;color:#0f172a;margin-bottom:4px">' + _escFw(f.name) + '</div>' +
+      '<div style="font-size:11.5px;color:#475569;line-height:1.5;margin-bottom:6px">' + _escFw(f.core_question || '') + '</div>' +
+      '<div style="display:flex;gap:4px;flex-wrap:wrap">' + kws + '</div></div>';
+  }).join('');
+}
+
+async function regenerateFrameworkProposals() {
+  var btn = document.getElementById('fw-regen-btn');
+  var st = document.getElementById('fw-regen-status');
+  var days = parseInt((document.getElementById('fw-days-select') || {}).value || '14', 10);
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ 扫描 108 框架并由 Opus 5.5 提炼中...'; }
+  if (st) {
+    st.style.display = 'block';
+    st.innerHTML = '<div style="padding:10px 12px;border-radius:8px;background:#eff6ff;color:#1e40af;font-size:12.5px">⏳ 已提交后台任务：正在扫描近 ' + days + ' 天跨源资讯并调用 claude-opus-5-5 提炼 5 份原创框架提案（约需 60–90 秒），完成后自动刷新...</div>';
+  }
+  try {
+    var resp = await fetch('/api/framework-proposals', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({days: days, count: 5, use_llm: true, async: true})
+    });
+    var d = await resp.json();
+    if (!d.ok) throw new Error(d.error || '提交失败');
+    if (d.job_id) {
+      if (window._fwPollTimer) clearInterval(window._fwPollTimer);
+      window._fwPollTimer = setInterval(async function() {
+        try {
+          var jr = await fetch('/api/job/' + d.job_id);
+          var job = await jr.json();
+          if (job.status === 'done') {
+            clearInterval(window._fwPollTimer);
+            window._fwPollTimer = null;
+            renderFrameworkProposals();
+          } else if (job.status === 'error') {
+            clearInterval(window._fwPollTimer);
+            window._fwPollTimer = null;
+            if (btn) { btn.disabled = false; btn.textContent = '✨ 重新扫描提炼 5 份提案'; }
+            if (st) st.innerHTML = '<div style="padding:10px 12px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12.5px">❌ 提炼失败：' + _escFw(job.error || '未知错误') + '</div>';
+          }
+        } catch (e) {}
+      }, 3000);
+    } else {
+      renderFrameworkProposals();
+    }
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = '✨ 重新扫描提炼 5 份提案'; }
+    if (st) st.innerHTML = '<div style="padding:10px 12px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12.5px">❌ 请求失败：' + _escFw(e.message || e) + '</div>';
+  }
+}
+
+async function launchProposalWriting(idx) {
+  var proposals = (window._fwProposalsData && window._fwProposalsData.proposals) || [];
+  var p = proposals[idx];
+  if (!p) return;
+  var noteEl = document.getElementById('fw-note-' + idx);
+  var userNote = noteEl ? noteEl.value.trim() : '';
+  var topicTitle = '【' + (p.framework_name || '原创框架') + '】' + (p.working_title || '');
+  var ctxParts = [
+    '【原创框架名】' + (p.framework_name || '') + '（引用框架：' + (p.source_framework_ids || []).join(', ') + '）',
+    '【核心反常识论点】' + (p.contrarian_thesis || ''),
+    '【可复用分析工具/判据】' + (p.reusable_tool || ''),
+    '【时事钩子】' + (p.news_hook || ''),
+    '【批量样本与配图计划】' + (p.sample_dataset_plan || ''),
+    '【建议展开提纲】\n' + (p.section_outline || []).join('\n')
+  ];
+  if (userNote) {
+    ctxParts.unshift('【主创一线真实视角/案例（最高优先级，必须贯穿全文论证）】\n' + userNote);
+  }
+  try {
+    var resp = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({topic: topicTitle, context: ctxParts.join('\n\n')})
+    });
+    var d = await resp.json();
+    if (d.job_id) {
+      alert('已按「' + (p.framework_name || '') + '」框架启动三模型深度分析与写作准备，即将跳转到「内容生产线」查看进度！');
+      switchView('analysis');
+    } else {
+      alert('启动失败：' + (d.error || '未知错误'));
+    }
+  } catch (e) {
+    alert('请求出错：' + (e.message || e));
+  }
+}
+
+// 页面初次加载时拉取一次框架提案数量，点亮左侧角标
+setTimeout(function() { _loadOverviewFrameworkStrip(); }, 600);
 </script>
 </body>
 </html>
