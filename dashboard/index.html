@@ -4885,6 +4885,9 @@ async function _loadStageContentForProject(container, pid, stage) {
           '<div style="font-size:13px;font-weight:700;color:#1e40af">📄 ' + escapeHtml(proj.article_title || '未命名文章') + '</div>' +
           '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
           '<button class="btn" style="font-size:11px" onclick="copyArticle(\'' + escapeJs(proj.article_file) + '\')">📋 复制全文</button>';
+        if (stage === 'ready' && pid) {
+          stageHtml += '<button class="btn btn-primary" style="font-size:11px;background:#1d4ed8;color:white" onclick="_publishArticle(' + pid + ')">📤 推送到公众号草稿箱</button>';
+        }
         if (!proj.review_file && (stage === 'writing')) {
           stageHtml += '<button class="btn btn-primary" style="font-size:11px" onclick="reviewArticle(\'' + escapeJs(proj.article_file) + '\')">🤖 发起AI审核</button>';
         }
@@ -9419,6 +9422,81 @@ async function rollbackArticleVersion(pid, revId, articleFile, targetVerNum) {
 
 // 页面初次加载时拉取一次框架提案数量，点亮左侧角标
 setTimeout(function() { _loadOverviewFrameworkStrip(); }, 600);
+
+// ── 全局右下角悬浮「到顶 / 到底」双圆钮（长文一秒直达顶部或底部发布区）──
+(function initQuickScrollFab() {
+  if (document.getElementById('quick-scroll-fab')) return;
+  var styleEl = document.createElement('style');
+  styleEl.textContent =
+    '#quick-scroll-fab{position:fixed;right:22px;bottom:28px;z-index:950;display:none;flex-direction:column;gap:10px}' +
+    '#quick-scroll-fab .qsf-btn{width:42px;height:42px;border-radius:50%;border:1px solid rgba(148,163,184,0.45);' +
+    'background:rgba(255,255,255,0.94);color:#1e293b;font-size:16px;font-weight:700;cursor:pointer;' +
+    'box-shadow:0 4px 16px rgba(15,23,42,0.14);backdrop-filter:blur(8px);display:flex;align-items:center;' +
+    'justify-content:center;transition:transform .16s ease,background .16s ease,color .16s ease,opacity .16s ease}' +
+    '#quick-scroll-fab .qsf-btn:hover{transform:translateY(-2px);background:#2563eb;color:#fff;border-color:#2563eb}' +
+    '#quick-scroll-fab .qsf-btn.dim{opacity:0.42}' +
+    '#quick-scroll-fab .qsf-btn.dim:hover{opacity:1}' +
+    '@media(max-width:768px){#quick-scroll-fab{right:14px;bottom:20px}#quick-scroll-fab .qsf-btn{width:38px;height:38px;font-size:15px}}';
+  document.head.appendChild(styleEl);
+
+  var wrap = document.createElement('div');
+  wrap.id = 'quick-scroll-fab';
+  wrap.innerHTML =
+    '<button type="button" id="qsf-top" class="qsf-btn" title="回到顶部" aria-label="回到顶部">↑</button>' +
+    '<button type="button" id="qsf-bottom" class="qsf-btn" title="直达底部（发布与操作区）" aria-label="直达底部">↓</button>';
+  document.body.appendChild(wrap);
+
+  var btnTop = document.getElementById('qsf-top');
+  var btnBottom = document.getElementById('qsf-bottom');
+
+  function _getScrollContainer() {
+    var mainEl = document.querySelector('.main');
+    if (mainEl && mainEl.scrollHeight > mainEl.clientHeight + 80) return mainEl;
+    return null;
+  }
+
+  btnTop.addEventListener('click', function() {
+    var sc = _getScrollContainer();
+    if (sc && sc.scrollTop > 20) {
+      sc.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  btnBottom.addEventListener('click', function() {
+    var pubArea = document.getElementById('wechat-preview-area');
+    if (pubArea && pubArea.offsetParent !== null) {
+      var card = pubArea.parentElement || pubArea;
+      card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    var sc = _getScrollContainer();
+    if (sc) {
+      sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
+    }
+    window.scrollTo({ top: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), behavior: 'smooth' });
+  });
+
+  function updateFabVisibility() {
+    var sc = _getScrollContainer();
+    var docH = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
+    var winH = window.innerHeight || 800;
+    var curY = sc ? Math.max(window.scrollY || 0, sc.scrollTop || 0) : (window.scrollY || 0);
+    var maxScroll = sc ? Math.max(docH - winH, sc.scrollHeight - sc.clientHeight) : (docH - winH);
+    if (maxScroll > 220) {
+      wrap.style.display = 'flex';
+      btnTop.classList.toggle('dim', curY < 160);
+      btnBottom.classList.toggle('dim', curY > maxScroll - 160);
+    } else {
+      wrap.style.display = 'none';
+    }
+  }
+
+  window.addEventListener('scroll', updateFabVisibility, { passive: true });
+  window.addEventListener('resize', updateFabVisibility, { passive: true });
+  setInterval(updateFabVisibility, 900);
+  setTimeout(updateFabVisibility, 500);
+})();
 </script>
 </body>
 </html>
