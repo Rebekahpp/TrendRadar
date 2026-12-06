@@ -3134,11 +3134,19 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 old_raw = f.read()
 
             front_matter = ""
+            m_body_h1 = re.search(r"^#\s+(.+)$", str(new_body).strip(), re.M)
             if old_raw.startswith("---"):
                 fm_end = old_raw.find("---", 3)
                 if fm_end > 0:
                     fm_text = old_raw[3:fm_end]
                     fm_text = re.sub(r"word_count:\s*\d+", f"word_count: {len(new_body)}", fm_text)
+                    if m_body_h1:
+                        fm_text = re.sub(
+                            r"^title:\s*.*$",
+                            f"title: {m_body_h1.group(1).strip()}",
+                            fm_text,
+                            flags=re.M,
+                        )
                     front_matter = f"---{fm_text}---\n\n"
 
             if project_id:
@@ -4865,12 +4873,17 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 md_content = f.read()
 
             title = ""
+            body_for_h1 = md_content
             if md_content.startswith("---"):
                 parts = md_content.split("---", 2)
                 if len(parts) >= 3:
+                    body_for_h1 = parts[2]
                     for line in parts[1].split("\n"):
                         if line.startswith("title:"):
                             title = line.split(":", 1)[1].strip()
+            m_h1 = re.search(r"^#\s+(.+)$", body_for_h1, re.M)
+            if m_h1:
+                title = m_h1.group(1).strip()
 
             import time
             formatted = format_article(
@@ -4880,6 +4893,13 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 author=author,
                 date=time.strftime("%Y-%m-%d"),
             )
+            try:
+                html_out_path = re.sub(r"\.md$", ".wechat.html", article_file)
+                if html_out_path != article_file:
+                    with open(html_out_path, "w", encoding="utf-8") as hf:
+                        hf.write(formatted)
+            except Exception:
+                pass
 
             image_results = []
             if generate_images:

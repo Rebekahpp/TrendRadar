@@ -3333,6 +3333,8 @@ async function loadWechatPreview(htmlFile) {
     if (data.content) {
       window._lastWechatHTML = data.content;
       area.innerHTML = data.content;
+    } else if (htmlFile && /\.wechat\.html$/.test(htmlFile)) {
+      await formatForWechat(htmlFile.replace(/\.wechat\.html$/, '.md'));
     } else {
       area.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:12px">尚未生成排版，点击「生成/刷新排版」</div>';
     }
