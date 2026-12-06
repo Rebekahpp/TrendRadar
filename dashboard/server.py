@@ -3,12 +3,14 @@
 支持多模型分析、文章生成、AI 审核等内容生产功能。
 """
 import json
+import re
 import sqlite3
 import os
 import sys
 import glob
 import time
 import threading
+import uuid
 from datetime import datetime, timedelta
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
