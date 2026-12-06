@@ -5386,8 +5386,41 @@ function escapeJs(s) {
  * 轻量 Markdown → HTML 渲染器（无外部依赖）
  * 支持: h1-h4, bold, italic, hr, ul/ol, blockquote, code/pre, table, link, image placeholder
  */
+function _normalizeInlineLatexMath(md) {
+  if (!md || (md.indexOf('$') === -1 && md.indexOf('\\') === -1)) return md;
+  var supMap = {'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹','+':'⁺','-':'⁻','=':'⁼','(':'⁽',')':'⁾','n':'ⁿ','i':'ⁱ'};
+  function cleanExpr(expr) {
+    var s = String(expr || '').trim();
+    s = s.replace(/\\(?:text|mathrm|mathbf)\{([^{}]+)\}/g, '$1');
+    s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '($1 / $2)');
+    s = s.replace(/\\sqrt\{([^{}]+)\}/g, '√($1)');
+    s = s.replace(/\\approx\b/g, '≈').replace(/\\times\b/g, '×').replace(/\\div\b/g, '÷')
+         .replace(/\\cdot\b/g, '·').replace(/\\pm\b/g, '±').replace(/\\leq?\b/g, '≤')
+         .replace(/\\geq?\b/g, '≥').replace(/\\neq?\b/g, '≠').replace(/\\(?:to|rightarrow)\b/g, '→')
+         .replace(/\\leftarrow\b/g, '←').replace(/\\infty\b/g, '∞').replace(/\\sim\b/g, '～')
+         .replace(/\\%/g, '%');
+    s = s.replace(/\^(?:\{([^{}]+)\}|([0-9+\-ni]))/g, function(_, g1, g2) {
+      var v = g1 || g2 || '';
+      var out = '', allHit = v.length > 0;
+      for (var k = 0; k < v.length; k++) {
+        if (supMap[v[k]]) out += supMap[v[k]];
+        else { allHit = false; break; }
+      }
+      return allHit ? out : (v.length > 1 ? '^(' + v + ')' : '^' + v);
+    });
+    return s.replace(/\s+/g, ' ').trim();
+  }
+  md = md.replace(/\$\$([^$]+)\$\$/g, function(_, e) { return cleanExpr(e); });
+  md = md.replace(/\$(?!\s)([^\$\n\u4e00-\u9fff]{1,120}?)(?<!\s)\$/g, function(full, inner) {
+    if (/\\[a-zA-Z%]+|\^|_|≈|≤|≥/.test(inner)) return cleanExpr(inner);
+    return full;
+  });
+  return md;
+}
+
 function renderMarkdown(md) {
   if (!md) return '';
+  md = _normalizeInlineLatexMath(md);
   // 先 escape HTML 特殊字符防 XSS
   var h = escapeHtml(md);
   var lines = h.split('\n');

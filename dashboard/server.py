@@ -3147,7 +3147,13 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 except Exception:
                     pass
 
-            cleaned_body = str(new_body).strip() + "\n"
+            cleaned_body = str(new_body).strip()
+            try:
+                from article.formatter import normalize_wechat_math
+                cleaned_body = normalize_wechat_math(cleaned_body)
+            except Exception:
+                pass
+            cleaned_body = cleaned_body + "\n"
             with open(fpath, "w", encoding="utf-8") as f:
                 f.write(front_matter + cleaned_body)
 
@@ -3371,6 +3377,11 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     raise RuntimeError("生成的修订稿过短，已自动拦截保护原稿")
 
                 new_md = re.sub(r"(?<=[0-9A-Za-z%一-鿿])\s*~\s*(?=[0-9A-Za-z%一-鿿])", "～", new_md)
+                try:
+                    from article.formatter import normalize_wechat_math
+                    new_md = normalize_wechat_math(new_md)
+                except Exception:
+                    pass
                 summary_str = "\n".join(str(x) for x in summary_list) if isinstance(summary_list, list) else str(summary_list)
 
                 out_fm = ""
