@@ -4113,8 +4113,6 @@ function renderAnalysisDetail(container, data) {
     html += '<button class="btn" style="font-size:13px;background:#fef3c7;color:#92400e" onclick="_advanceStage(' + pid + ',\'writing\')">🔄 打回重写</button>';
   }
   if (stg === 'ready') {
-    html += '<button class="btn btn-primary" style="font-size:13px" onclick="_publishArticle(' + pid + ')">📤 发布到公众号</button>';
-    html += '<button class="btn" style="font-size:13px" onclick="_advanceStage(' + pid + ',\'published\')">✅ 仅标记已发布</button>';
     html += '<button class="btn" style="font-size:13px" onclick="copyArticle(_currentAnalysisData._article_file || \'\')">📋 复制全文</button>';
   }
   if (stg === 'published') {
@@ -4383,22 +4381,38 @@ function _stageAction(stageKey, stageIdx, curIdx) {
   }
 }
 
+window._publishingInFlight = false;
 async function _publishArticle(pid) {
+  if (window._publishingInFlight) {
+    __toast('⏳ 正在推送中，请稍候片刻，勿重复点击', 'info');
+    return;
+  }
   var proj = _currentAnalysisData || {};
   var title = proj._article_title || proj.article_title || '';
   var articleFile = proj._article_file || '';
-  if (pid && (!articleFile || !title)) {
+  var coverImg = '';
+  if (pid) {
     try {
       var pr = await fetch('/api/project?id=' + encodeURIComponent(pid));
       var pd = await pr.json();
       if (pd && !pd.error) {
-        articleFile = articleFile || pd.article_file || '';
-        title = title || pd.article_title || pd.topic || '';
+        articleFile = pd.article_file || articleFile || '';
+        title = pd.article_title || title || pd.topic || '';
+        coverImg = pd.cover_image || '';
       }
     } catch(e) {}
   }
   title = title || proj.topic || '';
-  if (!confirm('确认将当前文章推送到微信公众号【草稿箱】？\n（推送后不会直接群发，你可在公众号后台预览并手动群发）\n\n标题: ' + title)) return;
+  var coverHint = coverImg ? ('🖼️ 封面头图：已绑定专属头图（' + coverImg + '）') : '⚠️ 封面头图：尚未设置专属头图（将使用默认占位图）';
+  if (!confirm('确认将当前文章推送到微信公众号【草稿箱】？\n（推送后不会直接群发，你可在公众号后台预览并手动群发）\n\n标题: ' + title + '\n' + coverHint)) return;
+
+  window._publishingInFlight = true;
+  var pubBtns = document.querySelectorAll('.btn-wechat-publish');
+  pubBtns.forEach(function(b) {
+    b.dataset.origText = b.textContent;
+    b.disabled = true;
+    b.textContent = '⏳ 正在上传封面与配图并推送…';
+  });
   try {
     var resp = await fetch('/api/publish-article', {
       method: 'POST',
@@ -4408,7 +4422,8 @@ async function _publishArticle(pid) {
     var data = await resp.json();
     if (data.success) {
       if (data.draft_media_id) {
-        alert('✅ 已成功推送到微信公众号【草稿箱】！\n\ndraft_media_id: ' + data.draft_media_id + '\n\n现在打开公众号后台（mp.weixin.qq.com → 内容管理 → 草稿箱）即可预览排版并一键发表。');
+        var cMsg = (data.cover_used && data.cover_used !== 'default') ? ('\n🖼️ 已同步上传专属封面：' + data.cover_used) : '\n🖼️ 封面：使用默认兜底图（可在「公众号封面头图」板块生成专属头图）';
+        alert('✅ 已成功推送到微信公众号【草稿箱】！\n\ndraft_media_id: ' + data.draft_media_id + cMsg + '\n\n现在打开公众号后台（mp.weixin.qq.com → 内容管理 → 草稿箱）即可预览排版并一键发表。');
       } else if (data.article_url) {
         alert('✅ 发布成功！\n\n文章链接: ' + data.article_url);
       } else if (data.wechat_configured === false) {
@@ -4422,6 +4437,12 @@ async function _publishArticle(pid) {
     }
   } catch(e) {
     alert('发布请求失败: ' + e.message);
+  } finally {
+    window._publishingInFlight = false;
+    pubBtns.forEach(function(b) {
+      b.disabled = false;
+      if (b.dataset.origText) b.textContent = b.dataset.origText;
+    });
   }
 }
 
@@ -4853,6 +4874,9 @@ async function _loadStageContentForProject(container, pid, stage) {
       stageHtml += '</div>';
       setTimeout(function() { loadArticleVersions(pid, proj.article_file); }, 80);
 
+      // 3.5) 公众号封面头图卡片（人审阶段即可顺手配好头图）
+      stageHtml += _renderWechatCoverStudio(proj, pid, true);
+
       // 4) 操作按钮
       stageHtml += '<div style="border:1px solid #e2e8f0;border-radius:10px;background:white;padding:14px;display:flex;flex-direction:column;gap:8px">';
       if (stage === 'review') {
@@ -4860,7 +4884,7 @@ async function _loadStageContentForProject(container, pid, stage) {
       }
       if (stage === 'human_review') {
         stageHtml += '<button class="btn btn-primary" style="font-size:13px;width:100%;padding:10px;background:#059669" onclick="_updateProjectStage(' + pid + ',\'ready\')">✅ 审核通过，进入待发布</button>';
-        stageHtml += '<button class="btn btn-primary" style="font-size:13px;width:100%;padding:10px;background:#1d4ed8" onclick="_publishArticle(' + pid + ')">📤 一键推送到微信公众号草稿箱</button>';
+        stageHtml += '<button class="btn btn-primary btn-wechat-publish" style="font-size:13px;width:100%;padding:10px;background:#1d4ed8" onclick="_publishArticle(' + pid + ')">📤 一键推送到微信公众号草稿箱</button>';
       }
       stageHtml += '<button class="btn" style="font-size:12px;width:100%" onclick="reviewArticle(\'' + escapeJs(proj.article_file) + '\')">🤖 重新机审</button>';
       stageHtml += '<button class="btn" style="font-size:12px;width:100%" onclick="formatArticle(\'' + escapeJs(proj.article_file) + '\',\'analysis\')">🎨 排版预览</button>';
@@ -4885,8 +4909,8 @@ async function _loadStageContentForProject(container, pid, stage) {
           '<div style="font-size:13px;font-weight:700;color:#1e40af">📄 ' + escapeHtml(proj.article_title || '未命名文章') + '</div>' +
           '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
           '<button class="btn" style="font-size:11px" onclick="copyArticle(\'' + escapeJs(proj.article_file) + '\')">📋 复制全文</button>';
-        if (stage === 'ready' && pid) {
-          stageHtml += '<button class="btn btn-primary" style="font-size:11px;background:#1d4ed8;color:white" onclick="_publishArticle(' + pid + ')">📤 推送到公众号草稿箱</button>';
+        if ((stage === 'ready' || stage === 'published') && pid) {
+          stageHtml += '<button class="btn btn-primary btn-wechat-publish" style="font-size:11px;background:#1d4ed8;color:white" onclick="_publishArticle(' + pid + ')">' + (stage === 'published' ? '📤 重新推送到草稿箱' : '📤 推送到公众号草稿箱') + '</button>';
         }
         if (!proj.review_file && (stage === 'writing')) {
           stageHtml += '<button class="btn btn-primary" style="font-size:11px" onclick="reviewArticle(\'' + escapeJs(proj.article_file) + '\')">🤖 发起AI审核</button>';
@@ -4937,8 +4961,9 @@ async function _loadStageContentForProject(container, pid, stage) {
         '</div>';
     }
 
-    // 待发布：公众号排版预览 + 一键复制（非审核阶段）
+    // 待发布 / 已发布：公众号封面头图工坊 + 公众号排版预览
     if ((stage === 'ready' || stage === 'published') && proj.article_file) {
+      stageHtml += _renderWechatCoverStudio(proj, pid, false);
       var htmlFile2 = (proj.article_file || '').replace(/\.md$/, '.wechat.html');
       stageHtml += '<div style="margin-top:12px;border:1px solid #e2e8f0;border-radius:10px;background:white;padding:14px">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">' +
@@ -4946,8 +4971,10 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
         '<button class="btn" style="font-size:11px" onclick="formatForWechat(\'' + escapeJs(proj.article_file || '') + '\')">🔄 生成/刷新排版</button>' +
         '<button class="btn btn-primary" style="font-size:11px" onclick="copyWechatHtml(\'' + escapeJs(htmlFile2) + '\')">📋 复制公众号HTML</button>';
+      if (pid) {
+        stageHtml += '<button class="btn btn-primary btn-wechat-publish" style="font-size:11px;background:#1d4ed8;color:white" onclick="_publishArticle(' + pid + ')">' + (stage === 'published' ? '📤 重新推送到公众号草稿箱' : '📤 推送到公众号草稿箱') + '</button>';
+      }
       if (stage === 'ready' && pid) {
-        stageHtml += '<button class="btn btn-primary" style="font-size:11px;background:#1d4ed8;color:white" onclick="_publishArticle(' + pid + ')">📤 推送到公众号草稿箱</button>';
         stageHtml += '<button class="btn" style="font-size:11px;background:#059669;color:white" onclick="if(confirm(\'确认标记为已发布？\')) _updateProjectStage(' + pid + ',\'published\')">✅ 标记已发布</button>';
       }
       stageHtml += '</div></div>' +
@@ -9417,6 +9444,221 @@ async function rollbackArticleVersion(pid, revId, articleFile, targetVerNum) {
     loadArticleVersions(pid, articleFile);
   } catch (e) {
     alert('退回版本失败：' + (e.message || e));
+  }
+}
+
+// ── 公众号封面头图工坊（2.35:1 头条大图 + 1:1 转发方图双预览 · AI生成 / 本地上传 / 自动绑定推送）──
+function _renderWechatCoverStudio(proj, pid, compact) {
+  var coverFile = (proj && proj.cover_image) ? String(proj.cover_image).trim() : '';
+  var coverUrl = coverFile ? ('/api/article-image?file=' + encodeURIComponent(coverFile)) : '';
+  var title = (proj && (proj.article_title || proj.topic)) ? String(proj.article_title || proj.topic) : '未命名文章';
+  var articleFile = (proj && proj.article_file) ? String(proj.article_file) : '';
+  var uid = compact ? 'side' : 'main';
+
+  var badge = coverFile
+    ? '<span id="cover-badge-' + uid + '" style="font-size:11px;padding:2px 8px;border-radius:999px;background:#dcfce7;color:#166534;font-weight:700">✅ 已绑定专属头图</span>'
+    : '<span id="cover-badge-' + uid + '" style="font-size:11px;padding:2px 8px;border-radius:999px;background:#fef3c7;color:#92400e;font-weight:700">⚠️ 未设头图（推送将用默认图）</span>';
+
+  var previewHtml = '';
+  if (compact) {
+    previewHtml =
+      '<div id="cover-preview-wrap-' + uid + '" style="margin-top:8px">' +
+      (coverUrl
+        ? '<div style="position:relative;width:100%;aspect-ratio:2.35/1;border-radius:8px;overflow:hidden;border:1px solid #e2e8f0;background:#0f172a">' +
+            '<img src="' + coverUrl + '" style="width:100%;height:100%;object-fit:cover;display:block" alt="公众号头图">' +
+            '<div style="position:absolute;inset:auto 0 0 0;padding:18px 10px 8px;background:linear-gradient(transparent,rgba(15,23,42,0.82));color:#fff;font-size:11.5px;font-weight:700;line-height:1.35">' + escapeHtml(title) + '</div>' +
+          '</div>'
+        : '<div style="width:100%;aspect-ratio:2.35/1;border-radius:8px;border:1.5px dashed #cbd5e1;background:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#64748b;font-size:11.5px;gap:4px"><span>🖼️ 2.35:1 公众号头图位</span><span style="font-size:10.5px;color:#94a3b8">点下方按钮 AI 生成或上传本地图片</span></div>') +
+      '</div>';
+  } else {
+    previewHtml =
+      '<div id="cover-preview-wrap-' + uid + '" style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-top:10px">' +
+      '<div style="flex:1;min-width:280px;max-width:460px">' +
+        '<div style="font-size:11px;color:#64748b;margin-bottom:5px;font-weight:600">📱 订阅号头条大图预览（2.35 : 1）</div>' +
+        (coverUrl
+          ? '<div style="position:relative;width:100%;aspect-ratio:2.35/1;border-radius:10px;overflow:hidden;border:1px solid #e2e8f0;background:#0f172a;box-shadow:0 4px 14px rgba(15,23,42,0.08)">' +
+              '<img src="' + coverUrl + '" style="width:100%;height:100%;object-fit:cover;display:block" alt="公众号头条大图">' +
+              '<div style="position:absolute;inset:auto 0 0 0;padding:24px 14px 10px;background:linear-gradient(transparent,rgba(15,23,42,0.86));color:#fff;font-size:13.5px;font-weight:700;line-height:1.4">' + escapeHtml(title) + '</div>' +
+            '</div>'
+          : '<div style="width:100%;aspect-ratio:2.35/1;border-radius:10px;border:1.5px dashed #cbd5e1;background:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#64748b;font-size:12px;gap:4px"><span style="font-size:22px">🖼️</span><span>暂未生成本文专属头图（2.35 : 1）</span></div>') +
+      '</div>' +
+      '<div style="width:150px;flex-shrink:0">' +
+        '<div style="font-size:11px;color:#64748b;margin-bottom:5px;font-weight:600">💬 转发/朋友圈方图（1 : 1）</div>' +
+        (coverUrl
+          ? '<div style="width:150px;height:150px;border-radius:10px;overflow:hidden;border:1px solid #e2e8f0;background:#0f172a;box-shadow:0 4px 14px rgba(15,23,42,0.08)"><img src="' + coverUrl + '" style="width:100%;height:100%;object-fit:cover;display:block" alt="转发方图"></div>'
+          : '<div style="width:150px;height:150px;border-radius:10px;border:1.5px dashed #cbd5e1;background:#f8fafc;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:11px">1:1 裁切预览</div>') +
+      '</div>' +
+      '</div>';
+  }
+
+  return (
+    '<div id="wechat-cover-studio-' + uid + '" style="' + (compact ? 'border:1px solid #e2e8f0;border-radius:10px;background:white;padding:12px' : 'margin-top:12px;border:1px solid #bfdbfe;border-radius:10px;background:linear-gradient(180deg,#ffffff,#f8fbff);padding:16px') + '">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
+        '<div style="font-size:13px;font-weight:700;color:#1e293b">🖼️ 公众号封面头图</div>' +
+        badge +
+      '</div>' +
+      previewHtml +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px">' +
+        '<select id="cover-style-' + uid + '" style="font-size:11.5px;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;background:white;color:#334155">' +
+          '<option value="editorial">风格：商业杂志极简 3D</option>' +
+          '<option value="tech_minimal">风格：科技建筑光影</option>' +
+          '<option value="warm_ink">风格：人文社论插画</option>' +
+        '</select>' +
+        '<input id="cover-prompt-' + uid + '" type="text" placeholder="可选：补充想画的画面元素（留空则按标题自动构思）" style="flex:1;min-width:160px;font-size:11.5px;padding:5px 9px;border:1px solid #cbd5e1;border-radius:6px;background:white">' +
+      '</div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px">' +
+        '<button type="button" id="btn-gen-cover-' + uid + '" class="btn btn-primary" style="font-size:11.5px;padding:6px 12px;background:#2563eb" onclick="generateWechatCover(' + (pid || 'null') + ',\'' + escapeJs(articleFile) + '\',\'' + escapeJs(title) + '\',\'' + uid + '\')">✨ AI 生成专属头图</button>' +
+        '<label class="btn" style="font-size:11.5px;padding:6px 11px;cursor:pointer;margin:0">📁 上传本地头图<input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="uploadWechatCoverFile(this,' + (pid || 'null') + ',\'' + escapeJs(articleFile) + '\',\'' + escapeJs(title) + '\')"></label>' +
+        (coverFile ? '<a class="btn" style="font-size:11.5px;padding:6px 10px;text-decoration:none" href="' + coverUrl + '" download="' + escapeHtml(coverFile) + '">⬇️ 下载原图</a>' : '') +
+        (coverFile ? '<button type="button" class="btn" style="font-size:11px;padding:5px 9px;color:#64748b" onclick="clearWechatCover(' + (pid || 'null') + ',\'' + escapeJs(articleFile) + '\',\'' + escapeJs(title) + '\')">恢复默认</button>' : '') +
+      '</div>' +
+      '<div id="cover-status-' + uid + '" style="display:none;margin-top:8px;font-size:11.5px;color:#1d4ed8"></div>' +
+    '</div>'
+  );
+}
+
+function _refreshCoverPreviewInPlace(coverFile, title) {
+  var coverUrl = coverFile ? ('/api/article-image?file=' + encodeURIComponent(coverFile) + '&t=' + Date.now()) : '';
+  ['side', 'main'].forEach(function(uid) {
+    var badge = document.getElementById('cover-badge-' + uid);
+    var wrap = document.getElementById('cover-preview-wrap-' + uid);
+    if (badge) {
+      if (coverFile) {
+        badge.textContent = '✅ 已绑定专属头图';
+        badge.style.background = '#dcfce7';
+        badge.style.color = '#166534';
+      } else {
+        badge.textContent = '⚠️ 未设头图（推送将用默认图）';
+        badge.style.background = '#fef3c7';
+        badge.style.color = '#92400e';
+      }
+    }
+    if (!wrap) return;
+    if (uid === 'side') {
+      wrap.innerHTML = coverUrl
+        ? '<div style="position:relative;width:100%;aspect-ratio:2.35/1;border-radius:8px;overflow:hidden;border:1px solid #e2e8f0;background:#0f172a"><img src="' + coverUrl + '" style="width:100%;height:100%;object-fit:cover;display:block"><div style="position:absolute;inset:auto 0 0 0;padding:18px 10px 8px;background:linear-gradient(transparent,rgba(15,23,42,0.82));color:#fff;font-size:11.5px;font-weight:700;line-height:1.35">' + escapeHtml(title) + '</div></div>'
+        : '<div style="width:100%;aspect-ratio:2.35/1;border-radius:8px;border:1.5px dashed #cbd5e1;background:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#64748b;font-size:11.5px;gap:4px"><span>🖼️ 2.35:1 公众号头图位</span></div>';
+    } else {
+      wrap.innerHTML =
+        '<div style="flex:1;min-width:280px;max-width:460px"><div style="font-size:11px;color:#64748b;margin-bottom:5px;font-weight:600">📱 订阅号头条大图预览（2.35 : 1）</div>' +
+        (coverUrl
+          ? '<div style="position:relative;width:100%;aspect-ratio:2.35/1;border-radius:10px;overflow:hidden;border:1px solid #e2e8f0;background:#0f172a;box-shadow:0 4px 14px rgba(15,23,42,0.08)"><img src="' + coverUrl + '" style="width:100%;height:100%;object-fit:cover;display:block"><div style="position:absolute;inset:auto 0 0 0;padding:24px 14px 10px;background:linear-gradient(transparent,rgba(15,23,42,0.86));color:#fff;font-size:13.5px;font-weight:700;line-height:1.4">' + escapeHtml(title) + '</div></div>'
+          : '<div style="width:100%;aspect-ratio:2.35/1;border-radius:10px;border:1.5px dashed #cbd5e1;background:#f8fafc;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:12px">暂未生成本文专属头图</div>') +
+        '</div>' +
+        '<div style="width:150px;flex-shrink:0"><div style="font-size:11px;color:#64748b;margin-bottom:5px;font-weight:600">💬 转发/朋友圈方图（1 : 1）</div>' +
+        (coverUrl
+          ? '<div style="width:150px;height:150px;border-radius:10px;overflow:hidden;border:1px solid #e2e8f0;background:#0f172a"><img src="' + coverUrl + '" style="width:100%;height:100%;object-fit:cover;display:block"></div>'
+          : '<div style="width:150px;height:150px;border-radius:10px;border:1.5px dashed #cbd5e1;background:#f8fafc;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:11px">1:1 裁切预览</div>') +
+        '</div>';
+    }
+  });
+}
+
+async function generateWechatCover(pid, articleFile, title, uid) {
+  var btn = document.getElementById('btn-gen-cover-' + uid);
+  var st = document.getElementById('cover-status-' + uid);
+  var styleSel = document.getElementById('cover-style-' + uid);
+  var promptIn = document.getElementById('cover-prompt-' + uid);
+  var style = styleSel ? styleSel.value : 'editorial';
+  var customPrompt = promptIn ? promptIn.value.trim() : '';
+
+  if (btn) { btn.disabled = true; btn.textContent = '🎨 正在生成头图（约 10 秒）…'; }
+  if (st) { st.style.display = 'block'; st.style.color = '#1d4ed8'; st.textContent = '⏳ 正在调用图像模型绘制专属 2.35:1 杂志封面，请稍候…'; }
+
+  try {
+    var resp = await fetch('/api/generate-cover', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ project_id: pid, article_file: articleFile, title: title, style: style, custom_prompt: customPrompt })
+    });
+    var d = await resp.json();
+    if (!d.job_id) throw new Error(d.error || '启动头图生成失败');
+    var poll = setInterval(async function() {
+      try {
+        var jr = await fetch('/api/job?id=' + encodeURIComponent(d.job_id));
+        var jd = await jr.json();
+        if (jd.status === 'done' && jd.result && jd.result.filename) {
+          clearInterval(poll);
+          if (btn) { btn.disabled = false; btn.textContent = '✨ 重新生成头图'; }
+          if (st) { st.style.color = '#059669'; st.textContent = '✅ 专属头图已生成并自动绑定（' + (jd.result.generation_time || '') + 's），点「推送到公众号草稿箱」即可自动带上此封面！'; }
+          _refreshCoverPreviewInPlace(jd.result.filename, title);
+          __toast('✅ 专属公众号头图已生成并绑定', 'success');
+        } else if (jd.status === 'error') {
+          clearInterval(poll);
+          if (btn) { btn.disabled = false; btn.textContent = '✨ AI 生成专属头图'; }
+          if (st) { st.style.color = '#dc2626'; st.textContent = '❌ 生成失败：' + (jd.error || '未知错误'); }
+        }
+      } catch (pe) {}
+    }, 1800);
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = '✨ AI 生成专属头图'; }
+    if (st) { st.style.color = '#dc2626'; st.textContent = '❌ 请求失败：' + (e.message || e); }
+  }
+}
+
+async function uploadWechatCoverFile(inputEl, pid, articleFile, title) {
+  var file = inputEl && inputEl.files && inputEl.files[0];
+  if (!file) return;
+  if (file.size > 8 * 1024 * 1024) {
+    alert('图片不能超过 8MB');
+    inputEl.value = '';
+    return;
+  }
+  var reader = new FileReader();
+  reader.onload = async function() {
+    var dataUrl = reader.result;
+    // 若超过 1.8MB，自动用 canvas 压到 1600px 宽 JPEG 0.92，秒传且符合微信素材规范
+    if (file.size > 1.8 * 1024 * 1024) {
+      try {
+        dataUrl = await new Promise(function(resolve) {
+          var img = new Image();
+          img.onload = function() {
+            var maxW = 1600;
+            var scale = img.width > maxW ? (maxW / img.width) : 1;
+            var cv = document.createElement('canvas');
+            cv.width = Math.round(img.width * scale);
+            cv.height = Math.round(img.height * scale);
+            cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+            resolve(cv.toDataURL('image/jpeg', 0.92));
+          };
+          img.onerror = function() { resolve(reader.result); };
+          img.src = reader.result;
+        });
+      } catch (ce) {}
+    }
+    try {
+      var resp = await fetch('/api/upload-cover', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ project_id: pid, article_file: articleFile, data_url: dataUrl })
+      });
+      var d = await resp.json();
+      if (!d.ok) throw new Error(d.error || '上传失败');
+      _refreshCoverPreviewInPlace(d.filename, title);
+      __toast('✅ 已上传并绑定本地封面头图', 'success');
+    } catch (e) {
+      alert('上传封面失败：' + (e.message || e));
+    } finally {
+      inputEl.value = '';
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+async function clearWechatCover(pid, articleFile, title) {
+  if (!confirm('确认清除本文专属头图并恢复默认封面吗？')) return;
+  try {
+    var resp = await fetch('/api/set-cover', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ project_id: pid, article_file: articleFile, filename: '' })
+    });
+    var d = await resp.json();
+    if (!d.ok) throw new Error(d.error || '操作失败');
+    _refreshCoverPreviewInPlace('', title);
+    __toast('已恢复默认封面', 'info');
+  } catch (e) {
+    alert('操作失败：' + (e.message || e));
   }
 }
 

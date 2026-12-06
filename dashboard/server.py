@@ -702,8 +702,13 @@ def _init_workflow_db():
         article_title TEXT,
         review_score REAL,
         review_verdict TEXT,
-        notes TEXT DEFAULT ''
+        notes TEXT DEFAULT '',
+        cover_image TEXT DEFAULT ''
     )""")
+    try:
+        conn.execute("ALTER TABLE projects ADD COLUMN cover_image TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
     conn.execute("""CREATE TABLE IF NOT EXISTS project_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         project_id INTEGER NOT NULL,
@@ -3015,6 +3020,12 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._extract_image_placeholders(body)
         elif path == "/api/apply-image":
             self._apply_image(body)
+        elif path == "/api/generate-cover":
+            self._generate_cover(body)
+        elif path == "/api/upload-cover":
+            self._upload_cover(body)
+        elif path == "/api/set-cover":
+            self._set_cover(body)
         elif path == "/api/fetch-page-texts-batch":
             self._fetch_page_texts_batch(body)
         elif path == "/api/article-structure":
@@ -4008,6 +4019,168 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         threading.Thread(target=run, daemon=True).start()
         self._json({"job_id": job_id, "status": "started", "model": model})
 
+    def _sync_cover_to_project_and_article(self, project_id, article_file: str, filename: str):
+        """Persist cover image filename on projects.cover_image and article YAML front-matter."""
+        fname = os.path.basename(filename or "").strip()
+        if project_id:
+            try:
+                _update_project(int(project_id), cover_image=fname)
+                if fname:
+                    _add_project_event(int(project_id), "cover_updated", f"已设置公众号封面头图: {fname}")
+            except Exception as e:
+                print(f"[Cover] Failed to update project cover_image: {e}")
+
+        if article_file:
+            fpath = article_file if os.path.isabs(article_file) else os.path.join(CE_ROOT, article_file)
+            fpath = os.path.realpath(fpath)
+            if _is_safe_detail_path(fpath) and os.path.isfile(fpath):
+                try:
+                    with open(fpath, "r", encoding="utf-8") as f:
+                        raw = f.read()
+                    if raw.startswith("---"):
+                        fm_end = raw.find("---", 3)
+                        if fm_end > 0:
+                            fm_text = raw[3:fm_end]
+                            body_part = raw[fm_end + 3:]
+                            if re.search(r"^cover_image:\s*.*$", fm_text, flags=re.M):
+                                fm_text = re.sub(
+                                    r"^cover_image:\s*.*$",
+                                    f"cover_image: {fname}" if fname else "",
+                                    fm_text,
+                                    flags=re.M,
+                                )
+                                fm_text = re.sub(r"\n{2,}", "\n", fm_text)
+                            elif fname:
+                                fm_text = fm_text.rstrip() + f"\ncover_image: {fname}\n"
+                            with open(fpath, "w", encoding="utf-8") as f:
+                                f.write(f"---{fm_text}---{body_part}")
+                except Exception as e:
+                    print(f"[Cover] Failed to sync front-matter cover_image: {e}")
+
+    def _generate_cover(self, body):
+        """Generate a bespoke WeChat hero cover image for an article (async job)."""
+        project_id = body.get("project_id")
+        article_file = (body.get("article_file") or "").strip()
+        title = (body.get("title") or "").strip()
+        style = (body.get("style") or "editorial").strip()
+        custom_prompt = (body.get("custom_prompt") or "").strip()
+        model = (body.get("model") or "auto").strip()
+
+        if project_id and (not article_file or not title):
+            row = _get_project(int(project_id))
+            if row:
+                article_file = article_file or (row.get("article_file") or "")
+                title = title or (row.get("article_title") or row.get("topic") or "")
+
+        if not title and not custom_prompt:
+            self._json({"error": "title or custom_prompt is required"})
+            return
+
+        excerpt = ""
+        if article_file:
+            fpath = article_file if os.path.isabs(article_file) else os.path.join(CE_ROOT, article_file)
+            fpath = os.path.realpath(fpath)
+            if _is_safe_detail_path(fpath) and os.path.isfile(fpath):
+                try:
+                    raw = open(fpath, "r", encoding="utf-8").read()
+                    if raw.startswith("---"):
+                        parts = raw.split("---", 2)
+                        if len(parts) >= 3:
+                            raw = parts[2]
+                    lines = [ln.strip() for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("#") and not ln.strip().startswith("!")]
+                    excerpt = " ".join(lines[:3])[:260]
+                except Exception:
+                    pass
+
+        job_id = f"covergen_{int(time.time())}_{abs(hash(title + custom_prompt)) % 10000}"
+        _running_jobs[job_id] = {"status": "running", "type": "covergen", "project_id": project_id}
+
+        def run():
+            try:
+                from article.image_gen import generate_cover_image
+                res = generate_cover_image(
+                    title=title,
+                    excerpt=excerpt,
+                    style=style,
+                    custom_prompt=custom_prompt,
+                    model=model,
+                )
+                if "error" in res or not res.get("filename"):
+                    _running_jobs[job_id] = {"status": "error", "error": res.get("error", "cover generation failed")}
+                    return
+                fname = os.path.basename(res["filename"])
+                self._sync_cover_to_project_and_article(project_id, article_file, fname)
+                _audit(self._audit_actor(), "cover.generate", target=str(project_id or title)[:120], detail=f"file={fname} style={style}")
+                _running_jobs[job_id] = {
+                    "status": "done",
+                    "type": "covergen",
+                    "result": {
+                        "filename": fname,
+                        "url": f"/api/article-image?file={fname}",
+                        "model": res.get("model", ""),
+                        "generation_time": res.get("generation_time", 0),
+                        "prompt": res.get("prompt", ""),
+                    },
+                }
+            except Exception as e:
+                _running_jobs[job_id] = {"status": "error", "error": str(e)}
+                print(f"[CoverGen] Error: {e}")
+
+        threading.Thread(target=run, daemon=True).start()
+        self._json({"job_id": job_id, "status": "started", "style": style})
+
+    def _upload_cover(self, body):
+        """Upload a custom local cover image (base64 data_url) and bind it to the project."""
+        import base64 as _b64
+
+        project_id = body.get("project_id")
+        article_file = (body.get("article_file") or "").strip()
+        data_url = (body.get("data_url") or "").strip()
+        if not data_url:
+            self._json({"error": "data_url is required"})
+            return
+
+        m = re.match(r"^data:image/(png|jpeg|jpg|webp);base64,(.+)$", data_url, flags=re.I | re.S)
+        if not m:
+            self._json({"error": "仅支持 PNG / JPG / WEBP 图片格式"})
+            return
+        ext = m.group(1).lower()
+        if ext == "jpeg":
+            ext = "jpg"
+        try:
+            raw_bytes = _b64.b64decode(m.group(2), validate=True)
+        except Exception:
+            self._json({"error": "图片 base64 解码失败"})
+            return
+        if len(raw_bytes) < 256 or len(raw_bytes) > 6 * 1024 * 1024:
+            self._json({"error": "图片大小需在 256B 到 6MB 之间"})
+            return
+
+        os.makedirs(_IMAGE_STORE, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        pid_tag = f"p{int(project_id)}_" if project_id else ""
+        fname = f"cover_{pid_tag}{ts}_{uuid.uuid4().hex[:6]}.{ext}"
+        dest = os.path.join(_IMAGE_STORE, fname)
+        with open(dest, "wb") as f:
+            f.write(raw_bytes)
+
+        self._sync_cover_to_project_and_article(project_id, article_file, fname)
+        _audit(self._audit_actor(), "cover.upload", target=str(project_id or fname)[:120], detail=f"file={fname} bytes={len(raw_bytes)}")
+        self._json({"ok": True, "filename": fname, "url": f"/api/article-image?file={fname}", "size_bytes": len(raw_bytes)})
+
+    def _set_cover(self, body):
+        """Bind an existing image in _IMAGE_STORE (or clear when empty) as project cover."""
+        project_id = body.get("project_id")
+        article_file = (body.get("article_file") or "").strip()
+        filename = os.path.basename((body.get("filename") or "").strip())
+        if filename:
+            cand = os.path.realpath(os.path.join(_IMAGE_STORE, filename))
+            if not cand.startswith(os.path.realpath(_IMAGE_STORE) + os.sep) or not os.path.isfile(cand):
+                self._json({"error": "封面图片文件不存在"})
+                return
+        self._sync_cover_to_project_and_article(project_id, article_file, filename)
+        self._json({"ok": True, "filename": filename, "url": f"/api/article-image?file={filename}" if filename else ""})
+
     def _analyze_article_structure(self, body):
         """Analyze article argument structure and logical flow using LLM."""
         import httpx
@@ -4359,12 +4532,21 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 self._json({"error": "title or project_id required"})
                 return
 
-            if project_id and not article_file:
+            cover_image_file = ""
+            if project_id:
                 row = _get_project(int(project_id))
                 if row:
-                    article_file = row.get("article_file", "")
+                    if not article_file:
+                        article_file = row.get("article_file", "")
                     if not title:
-                        title = row.get("topic", "")
+                        title = row.get("article_title") or row.get("topic", "")
+                    cover_image_file = os.path.basename((row.get("cover_image") or "").strip())
+
+            thumb_image_path = ""
+            if cover_image_file:
+                cand_cover = os.path.join(_IMAGE_STORE, cover_image_file)
+                if os.path.isfile(cand_cover):
+                    thumb_image_path = cand_cover
 
             if platform == "wechat":
                 wechat_cfg = self._load_wechat_config()
@@ -4376,17 +4558,24 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                         app_secret=wechat_cfg["app_secret"],
                         author=wechat_cfg.get("author", "蔚满漫行记"),
                         thumb_media_id=wechat_cfg.get("default_thumb_media_id", ""),
+                        thumb_image_path=thumb_image_path,
                         dry_run=dry_run,
                         draft_only=True,  # 个人订阅号无 freepublish 权限，推到草稿箱
                     )
                     if not dry_run and project_id:
                         _update_project(int(project_id), stage="published")
                         _add_project_event(int(project_id), "published",
-                                           f"已推送到微信草稿箱: {result.get('draft_media_id', '')}")
+                                           f"已推送到微信草稿箱: {result.get('draft_media_id', '')}"
+                                           + (f" (封面: {cover_image_file})" if thumb_image_path else ""))
                     if not dry_run:
                         _audit(self._audit_actor(), "article.publish", target=str(project_id or title)[:120],
-                               detail=f"platform=wechat draft={result.get('draft_media_id','')}")
-                    self._json({"success": True, "platform": "wechat", **result})
+                               detail=f"platform=wechat draft={result.get('draft_media_id','')} cover={cover_image_file or 'default'}")
+                    self._json({
+                        "success": True,
+                        "platform": "wechat",
+                        "cover_used": cover_image_file if thumb_image_path else "default",
+                        **result,
+                    })
                     return
 
             from article.analytics import add_published_article
