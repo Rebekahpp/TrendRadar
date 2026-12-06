@@ -4659,6 +4659,7 @@ async function _loadStageContentForProject(container, pid, stage) {
       stageHtml += '<div id="floating-edit-dock" style="display:none;position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:960;background:rgba(15,23,42,0.94);color:#fff;padding:8px 14px;border-radius:999px;box-shadow:0 10px 30px rgba(15,23,42,0.32);align-items:center;gap:8px;backdrop-filter:blur(8px);border:1px solid rgba(148,163,184,0.3)">' +
         '<span id="autosave-live-indicator" style="font-size:12px;font-weight:700;color:#86efac;padding-left:4px">☁️ 实时自动保存已开启</span>' +
         '<button type="button" onmousedown="event.preventDefault();document.execCommand(\'bold\');scheduleArticleAutosave()" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.1);color:#fff;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:800;cursor:pointer" title="选中文字加粗 (⌘B)">B 加粗</button>' +
+        '<button type="button" onmousedown="event.preventDefault();cleanBlockOrSelectionFormat()" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.1);color:#fde68a;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:600;cursor:pointer" title="格式刷：清除粘贴带入的杂乱字号/样式，统一成当前标题或正文格式">🖌️ 格式刷</button>' +
         '<button type="button" onclick="stepTypoSize(-1)" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11px;cursor:pointer" title="调小字号">A-</button>' +
         '<button type="button" onclick="stepTypoSize(1)" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11px;cursor:pointer" title="调大字号">A+</button>' +
         '<button type="button" onclick="cancelVisualDirectEdit()" style="border:1px solid rgba(255,255,255,0.25);background:transparent;color:#cbd5e1;border-radius:999px;padding:4px 10px;font-size:11.5px;cursor:pointer" title="撤销本次打开编辑后的改动">↩ 撤销本次</button>' +
@@ -4684,7 +4685,7 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button type="button" class="btn" style="font-size:12px" onclick="runInlineModalPolish()">🔄 换一版</button>' +
         '<button type="button" class="btn btn-primary" style="background:#059669;border-color:#059669;font-size:12px" onclick="applyInlineModalPolish()">💾 替换此段并保存</button></div></div>' +
         '</div></div>';
-      stageHtml += '<div id="article-editor" class="md-rendered" oninput="scheduleArticleAutosave()" oncompositionstart="window._imeComposing=true" oncompositionend="window._imeComposing=false;scheduleArticleAutosave()" onmousemove="handleArticleBlockHover(event)" ondblclick="handleArticleDblClickEdit(event)" onkeydown="handleArticleEditorKeydown(event)" style="margin:0 auto;padding:34px 42px 48px;overflow-wrap:break-word;word-break:break-word;outline:none;min-height:420px">';
+      stageHtml += '<div id="article-editor" class="md-rendered" onpaste="handleArticlePlainPaste(event)" oninput="scheduleArticleAutosave()" oncompositionstart="window._imeComposing=true" oncompositionend="window._imeComposing=false;scheduleArticleAutosave()" onmousemove="handleArticleBlockHover(event)" ondblclick="handleArticleDblClickEdit(event)" onkeydown="handleArticleEditorKeydown(event)" style="margin:0 auto;padding:34px 42px 48px;overflow-wrap:break-word;word-break:break-word;outline:none;min-height:420px">';
       stageHtml += renderMarkdown(_articleContent);
       stageHtml += '</div></div></div>';
       setTimeout(function() { applySavedTypoPrefs(); checkLocalUnsavedDraftRecovery(); }, 30);
@@ -8497,6 +8498,56 @@ function domToMarkdown(rootEl) {
     }
   });
   return blocks.join('\n\n').trim();
+}
+
+function handleArticlePlainPaste(e) {
+  // 粘贴外部文字时自动剥离杂乱字号/颜色/背景，只保留纯文本并继承当前标题或段落样式
+  if (!window._visualEditMode) return;
+  e.preventDefault();
+  var text = (e.clipboardData || window.clipboardData).getData('text/plain') || '';
+  if (document.queryCommandSupported && document.queryCommandSupported('insertText')) {
+    document.execCommand('insertText', false, text);
+  } else {
+    var sel = window.getSelection();
+    if (sel && sel.rangeCount) {
+      var r = sel.getRangeAt(0);
+      r.deleteContents();
+      r.insertNode(document.createTextNode(text));
+      r.collapse(false);
+    }
+  }
+  scheduleArticleAutosave();
+}
+
+function cleanBlockOrSelectionFormat() {
+  // 格式刷：一键清除光标所在段落/标题（或选中区域）里的杂乱外来样式，恢复原生统一格式
+  var preview = document.getElementById('article-editor');
+  if (!preview || !window._visualEditMode) return;
+  var sel = window.getSelection();
+  var node = (sel && sel.anchorNode) ? (sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode) : null;
+  var blk = node ? _findTopLevelArticleBlock(node, preview) : null;
+  if (blk) {
+    // 清除段内所有带 style 的 span/font 标签，保留纯文本或加粗语义
+    var spans = blk.querySelectorAll('span, font');
+    Array.prototype.forEach.call(spans, function(sp) {
+      var txt = document.createTextNode(sp.textContent || '');
+      if (sp.parentNode) sp.parentNode.replaceChild(txt, sp);
+    });
+    blk.removeAttribute('style');
+    Array.prototype.forEach.call(blk.querySelectorAll('[style]'), function(el) {
+      el.removeAttribute('style');
+    });
+    // 如果当前块是 H1~H4，直接压成纯文本再保活标题统一样式
+    if (/^H[1-4]$/i.test(blk.tagName)) {
+      blk.textContent = blk.textContent;
+    }
+    scheduleArticleAutosave();
+    __toast('🖌️ 已清除杂乱样式，恢复当前段落统一格式', 'success');
+  } else {
+    document.execCommand('removeFormat');
+    scheduleArticleAutosave();
+    __toast('🖌️ 已清除选中文字格式', 'success');
+  }
 }
 
 function handleArticleEditorKeydown(e) {
