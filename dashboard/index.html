@@ -2620,28 +2620,15 @@ function _resetAnalysisBtn() {
 }
 
 function _goToProject(projectId) {
-  // 清除阶段过滤，显示全部项目，确保目标项目可见
+  // 清除阶段过滤并通过 _pendingGoToProjectId 单次精准定位到目标稿件，无二次闪烁
   _pipelineStageFilter = null;
-  _pipelineInitialized = true; // 阻止自动选择 human_review/ready
-  switchView('analysis');
-  setTimeout(function() {
-    loadAIAnalysis().then(function() {
-      if (!projectId) return;
-      // 在 pipeline tabs 中查找目标项目并切换
-      var targetTab = document.querySelector('.pipeline-topic-tab[data-project-id="' + projectId + '"]');
-      if (targetTab) {
-        var tabIdx = parseInt(targetTab.getAttribute('data-tab-idx'), 10);
-        if (!isNaN(tabIdx)) {
-          _switchPipelineTab(tabIdx);
-          targetTab.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-          // 高亮提示
-          targetTab.style.transition = 'background .3s';
-          targetTab.style.background = '#dbeafe';
-          setTimeout(function() { targetTab.style.background = ''; }, 3000);
-        }
-      }
-    });
-  }, 300);
+  _pipelineInitialized = true;
+  if (projectId) _pendingGoToProjectId = projectId;
+  if (currentView === 'analysis') {
+    loadAIAnalysis();
+  } else {
+    switchView('analysis');
+  }
 }
 
 function _onJobDone(job, topicTitle) {
@@ -6156,6 +6143,7 @@ async function renderCompetitors() {
 
     html += '<div id="comp-form-area"></div>';
     content.innerHTML = html;
+    _loadOverviewFrameworkStrip(projArr);
   } catch(e) {
     content.innerHTML = '<div class="empty-state"><p>加载失败: ' + escapeHtml(e.message) + '</p></div>';
   }
@@ -6342,6 +6330,7 @@ async function renderArchive() {
       html += '</div>';
     }
     content.innerHTML = html;
+    _loadOverviewFrameworkStrip(projArr);
   } catch(e) {
     content.innerHTML = '<div class="empty-state"><div class="icon">⚠️</div><p>加载失败: ' + e.message + '</p></div>';
   }
@@ -6374,6 +6363,7 @@ async function renderArchiveFiltered(stage) {
       html += '</div>';
     }
     content.innerHTML = html;
+    _loadOverviewFrameworkStrip(projArr);
   } catch(e) {
     content.innerHTML = '<div class="empty-state"><div class="icon">⚠️</div><p>' + e.message + '</p></div>';
   }
@@ -6893,6 +6883,12 @@ function copyVideoScript() {
 }
 
 async function renderOverview() {
+  // 首页自带精炼可点击指标卡，隐藏顶部重复的静态 stats-row 与 page-meta
+  var srEl = document.getElementById('stats-row');
+  if (srEl) srEl.style.display = 'none';
+  var pmEl = document.getElementById('page-meta');
+  if (pmEl) pmEl.style.display = 'none';
+
   var content = document.getElementById('content');
   content.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted)">加载今日概览...</div>';
 
@@ -6927,7 +6923,57 @@ async function renderOverview() {
 
     // 系统状态提示（异步加载）
     html += '<div id="overview-health-tip"></div>';
-    // 框架前置提案快捷条（异步填充）
+
+    // ✍️ 1) 正在写 / 待审改的稿件直达工作台（首页第一优先级：点一下直接回到正在打磨的文章）
+    var stageLabels2 = {analysis:'分析中', insights:'选观点', writing:'写作中', review:'机审待处理', human_review:'人审打磨中', ready:'待发布', published:'已发布', rejected:'已拒绝'};
+    var stageIcons2 = {analysis:'🔬', insights:'💡', writing:'✍️', review:'🤖', human_review:'👤', ready:'📤', published:'✅', rejected:'❌'};
+    var stageColors2 = {analysis:'#3b82f6', insights:'#06b6d4', writing:'#f59e0b', review:'#8b5cf6', human_review:'#db2777', ready:'#059669', published:'#059669', rejected:'#ef4444'};
+    var stagePriority = {human_review: 1, review: 2, writing: 3, analysis: 4, insights: 5, ready: 6};
+    var workingDrafts = projArr.filter(function(p) {
+      return ['human_review', 'review', 'writing', 'analysis', 'insights'].indexOf(p.stage) >= 0;
+    });
+    var recentReady = projArr.filter(function(p) { return p.stage === 'ready' && p.article_file; })
+      .sort(function(a, b) { return String(b.updated_at || '').localeCompare(String(a.updated_at || '')); })
+      .slice(0, 2);
+    var deskItems = workingDrafts.concat(recentReady).sort(function(a, b) {
+      var pa = stagePriority[a.stage] || 99;
+      var pb = stagePriority[b.stage] || 99;
+      if (pa !== pb) return pa - pb;
+      return String(b.updated_at || '').localeCompare(String(a.updated_at || ''));
+    }).slice(0, 5);
+
+    if (deskItems.length > 0) {
+      html += '<div style="margin-bottom:18px;padding:15px 18px;border-radius:12px;background:linear-gradient(135deg,#fdf4ff 0%,#eff6ff 55%,#f0fdf4 100%);border:1px solid #cbd5e1;box-shadow:0 2px 8px rgba(15,23,42,0.04)">';
+      html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">' +
+        '<div style="display:flex;align-items:center;gap:8px">' +
+        '<span style="font-size:15px;font-weight:800;color:#0f172a">✍️ 正在写 / 待审改的稿件</span>' +
+        '<span style="font-size:11.5px;padding:2px 8px;border-radius:999px;background:#fff;border:1px solid #cbd5e1;color:#475569;font-weight:600">' + deskItems.length + ' 篇活跃直达</span></div>' +
+        '<button class="btn" style="font-size:12px;background:#fff" onclick="_pipelineStageFilter=null;switchView(\'analysis\')">进入完整内容生产线 →</button></div>';
+      html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px">';
+      deskItems.forEach(function(dp) {
+        var dstg = dp.stage || 'insights';
+        var dcol = stageColors2[dstg] || '#3b82f6';
+        var dlbl = stageLabels2[dstg] || dstg;
+        var dicn = stageIcons2[dstg] || '📝';
+        var dtitle = dp.article_title || dp.topic || '未命名稿件';
+        var upd = dp.updated_at ? String(dp.updated_at).replace('T', ' ').slice(5, 16) : '';
+        var btnText = dstg === 'human_review' ? '✏️ 继续审改 / 推草稿箱 →'
+          : dstg === 'review' ? '🤖 查看机审并精修 →'
+          : dstg === 'writing' ? (dp.article_file ? '📖 读初稿并机审 →' : '⏳ 查看写作进度 →')
+          : dstg === 'ready' ? '📤 预览并推公众号 →'
+          : '💡 选观点开写 →';
+        html += '<div onclick="_goToProject(' + dp.id + ')" style="padding:12px 14px;border-radius:10px;background:#fff;border:1px solid #e2e8f0;border-left:4px solid ' + dcol + ';cursor:pointer;display:flex;flex-direction:column;justify-content:space-between;gap:8px;transition:transform 0.12s,box-shadow 0.12s" onmouseover="this.style.boxShadow=\'0 4px 12px rgba(15,23,42,0.08)\';this.style.transform=\'translateY(-1px)\'" onmouseout="this.style.boxShadow=\'none\';this.style.transform=\'none\'">' +
+          '<div><div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px">' +
+          '<span style="font-size:11px;padding:2px 8px;border-radius:6px;background:' + dcol + '15;color:' + dcol + ';font-weight:700">' + dicn + ' ' + dlbl + '</span>' +
+          (upd ? '<span style="font-size:11px;color:#94a3b8">最近更新 ' + escapeHtml(upd) + '</span>' : '') + '</div>' +
+          '<div style="font-size:14px;font-weight:700;color:#0f172a;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">' + escapeHtml(dtitle) + '</div></div>' +
+          '<div style="display:flex;justify-content:flex-end">' +
+          '<span style="font-size:12px;font-weight:700;color:' + dcol + '">' + btnText + '</span></div></div>';
+      });
+      html += '</div></div>';
+    }
+
+    // 🧩 2) 框架前置提案快捷条（胶囊可点开预览论点、已成稿提案一键跳正文）
     html += '<div id="overview-fw-strip" style="margin-bottom:16px"></div>';
 
     // 今日关键指标
@@ -6939,9 +6985,6 @@ async function renderOverview() {
       '</div>';
 
     // 生产线流水线状态
-    var stageLabels2 = {analysis:'分析中', insights:'选观点', writing:'写作中', review:'机审', human_review:'人审', ready:'待发布', published:'已发布', rejected:'已拒绝'};
-    var stageIcons2 = {analysis:'🔬', insights:'💡', writing:'✍️', review:'🤖', human_review:'👤', ready:'📤', published:'✅', rejected:'❌'};
-    var stageColors2 = {analysis:'#3b82f6', insights:'#06b6d4', writing:'#f59e0b', review:'#8b5cf6', human_review:'#ec4899', ready:'#10b981', published:'#059669', rejected:'#ef4444'};
     var stageCounts2 = {};
     projArr.forEach(function(p) { var s = p.stage || 'insights'; stageCounts2[s] = (stageCounts2[s] || 0) + 1; });
 
@@ -6986,7 +7029,7 @@ async function renderOverview() {
           var eIcon = stageIcons2[eStg] || '📄';
           var eLabel = stageLabels2[eStg] || eStg;
           var eColor = stageColors2[eStg] || '#6b7280';
-          actionBtn = '<span style="font-size:11px;padding:3px 8px;border-radius:6px;background:' + eColor + '18;color:' + eColor + ';font-weight:600;white-space:nowrap">' + eIcon + ' ' + eLabel + '</span>';
+          actionBtn = '<button class="btn" onclick="_goToProject(' + existProj.id + ')" style="font-size:11.5px;padding:4px 10px;border-radius:6px;background:' + eColor + '15;border-color:' + eColor + '44;color:' + eColor + ';font-weight:700;white-space:nowrap">' + eIcon + ' ' + eLabel + ' · 进入 →</button>';
         } else if (r.pending_approval) {
           actionBtn = '<div style="display:flex;gap:6px;align-items:center">' +
             '<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:#fef3c7;color:#92400e;font-weight:600">🟡 待审批</span>' +
@@ -7025,6 +7068,7 @@ async function renderOverview() {
           '<div style="display:flex;align-items:center;gap:6px;margin-top:3px">' +
           '<span style="font-size:10px;color:var(--text-muted)">' + escapeHtml(n.platform_name || '') + '</span>' +
           '<button class="pick-btn" style="font-size:10px;padding:2px 6px;color:#8b5cf6" onclick="event.stopPropagation();quickAnalyze(\'' + escapeJs(n.title || '') + '\',this)">🔬 分析</button>' +
+          '<button class="pick-btn' + (isPicked(n.title || '') ? ' picked' : '') + '" style="font-size:10px;padding:2px 6px" onclick="event.stopPropagation();togglePickAndUpdate(\'' + escapeJs(n.title || '') + '\',\'' + escapeJs(oUrl) + '\',\'' + escapeJs(n.platform_name || '') + '\');renderOverview()">' + (isPicked(n.title || '') ? '✓已选' : '+选题') + '</button>' +
           (hasEnglishText(n.title || '') ? '<button class="pick-btn" style="font-size:10px;padding:2px 6px;color:#0284c7" onclick="event.stopPropagation();translateItem(this,\'' + escapeJs(n.title || '') + '\',\'' + escapeJs(n.brief || '') + '\')">🌐 翻译</button>' : '') +
           '</div></div></div>';
       });
@@ -7063,6 +7107,7 @@ async function renderOverview() {
     }
 
     content.innerHTML = html;
+    _loadOverviewFrameworkStrip(projArr);
   } catch(e) {
     content.innerHTML = '<div class="empty-state"><div class="icon">⚠️</div><p>加载失败: ' + escapeHtml(e.message) + '</p></div>';
   }
@@ -7724,32 +7769,82 @@ function _updateFrameworksBadge(count) {
   }
 }
 
-async function _loadOverviewFrameworkStrip() {
+window._pendingFwScrollId = null;
+window._overviewActiveFwIdx = -1;
+
+async function _loadOverviewFrameworkStrip(optProjects) {
   try {
-    var resp = await fetch('/api/framework-proposals');
-    var d = await resp.json();
-    var props = (d && d.proposals) || [];
+    var reqs = [fetch('/api/framework-proposals').then(function(r) { return r.json(); })];
+    if (!Array.isArray(optProjects)) {
+      reqs.push(fetch('/api/projects').then(function(r) { return r.json(); }).catch(function() { return []; }));
+    }
+    var resArr = await Promise.all(reqs);
+    var d = resArr[0] || {};
+    var projs = Array.isArray(optProjects) ? optProjects : (Array.isArray(resArr[1]) ? resArr[1] : []);
+    window._fwProposalsData = d;
+    window._fwProjectsList = projs;
+
+    var props = d.proposals || [];
+    var libSize = d.library_size || 112;
     _updateFrameworksBadge(props.length);
     var strip = document.getElementById('overview-fw-strip');
     if (!strip) return;
     if (!props.length) {
       strip.innerHTML = '<div style="padding:12px 16px;border-radius:10px;background:linear-gradient(135deg,#eff6ff,#f8fafc);border:1px solid #bfdbfe;display:flex;align-items:center;justify-content:space-between;gap:12px">' +
-        '<div><div style="font-size:14px;font-weight:700;color:#1e3a8a">🧩 108 框架前置提案引擎已就绪</div>' +
+        '<div><div style="font-size:14px;font-weight:700;color:#1e3a8a">🧩 ' + libSize + ' 框架前置提案引擎已就绪</div>' +
         '<div style="font-size:12px;color:#475569;margin-top:2px">从近 14 天全量资讯跨源提炼原创框架与反常识选题，不再靠单条热点拼凑。</div></div>' +
         '<button class="btn btn-primary" style="white-space:nowrap;font-size:12px" onclick="switchView(\'frameworks\')">进入框架提案 →</button></div>';
       return;
     }
-    var pills = props.slice(0, 5).map(function(p) {
-      return '<span style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;background:#fff;border:1px solid #bfdbfe;font-size:12px;color:#1e40af;font-weight:600">' +
-        '<span style="color:#64748b;font-weight:500">' + _escFw(p.proposal_id || '') + '</span>' + _escFw(p.framework_name || '') + '</span>';
+
+    var stgShort = {human_review:'人审中', review:'机审中', writing:'写作中', ready:'待发布', published:'已发', insights:'选观点', analysis:'分析中'};
+    var pills = props.slice(0, 5).map(function(p, idx) {
+      var mp = _findMatchingProjectForProposal(p);
+      var isSel = window._overviewActiveFwIdx === idx;
+      var statusChip = mp
+        ? '<span style="padding:1px 6px;border-radius:999px;background:#dcfce7;color:#166534;font-size:10.5px;font-weight:700">✓ ' + _escFw(stgShort[mp.stage] || '已立项') + '</span>'
+        : '';
+      return '<button type="button" onclick="toggleOverviewFwPreview(' + idx + ')" title="点击展开预览论点并直接进入写作或成稿" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:999px;background:' + (isSel ? '#dbeafe' : (mp ? '#f0fdf4' : '#fff')) + ';border:1.5px solid ' + (isSel ? '#2563eb' : (mp ? '#86efac' : '#bfdbfe')) + ';font-size:12px;color:' + (mp ? '#166534' : '#1e40af') + ';font-weight:600;transition:all 0.15s">' +
+        '<span style="color:#64748b;font-weight:700">' + _escFw(p.proposal_id || ('P' + (idx + 1))) + '</span>' +
+        '<span>' + _escFw(p.framework_name || '') + '</span>' + statusChip + '</button>';
     }).join(' ');
+
+    var previewHtml = '';
+    if (window._overviewActiveFwIdx >= 0 && props[window._overviewActiveFwIdx]) {
+      var ap = props[window._overviewActiveFwIdx];
+      var amp = _findMatchingProjectForProposal(ap);
+      var pidTag = ap.proposal_id || ('P' + (window._overviewActiveFwIdx + 1));
+      previewHtml = '<div style="margin-top:10px;padding:12px 14px;border-radius:9px;background:#fff;border:1px solid #93c5fd;box-shadow:0 2px 8px rgba(37,99,235,0.06)">' +
+        '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:6px">' +
+        '<div style="font-size:13.5px;font-weight:800;color:#0f172a">' + _escFw(pidTag + '｜' + (ap.working_title || '')) + '</div>' +
+        '<button type="button" onclick="toggleOverviewFwPreview(-1)" style="border:none;background:none;color:#94a3b8;cursor:pointer;font-size:12px">收起 ✕</button></div>' +
+        '<div style="font-size:12.5px;color:#475569;line-height:1.6;margin-bottom:10px"><strong>💡 核心论点：</strong>' + _escFw(ap.contrarian_thesis || '') + '</div>' +
+        '<div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">' +
+        '<button type="button" class="btn" style="font-size:12px;padding:5px 12px" onclick="openFrameworkProposalCard(\'' + _escFw(pidTag) + '\')">🧩 查看 ' + _escFw(pidTag) + ' 完整四层提案卡 →</button>' +
+        (amp
+          ? '<button type="button" class="btn btn-primary" style="font-size:12px;padding:5px 14px;background:#059669;border-color:#059669" onclick="_goToProject(' + amp.id + ')">📝 直接进入已成稿《' + _escFw((amp.article_title || amp.topic || '').slice(0, 18)) + '…》审改 →</button>'
+          : '<button type="button" class="btn btn-primary" style="font-size:12px;padding:5px 14px" onclick="launchProposalWriting(' + window._overviewActiveFwIdx + ')">🚀 采用此框架启动多模型写作 →</button>') +
+        '</div></div>';
+    }
+
     strip.innerHTML = '<div style="padding:14px 16px;border-radius:10px;background:linear-gradient(135deg,#eff6ff,#f8fafc);border:1px solid #bfdbfe">' +
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px">' +
       '<div><span style="font-size:14px;font-weight:700;color:#1e3a8a">🧩 最新跨资讯原创框架提案（' + props.length + ' 份）</span>' +
-      '<span style="font-size:12px;color:#64748b;margin-left:8px">扫描近 ' + (d.days_scanned || 14) + ' 天 ' + (d.corpus_size || 0) + ' 条资讯 · 108 框架库 · ' + _escFw(d.model || '') + '</span></div>' +
-      '<button class="btn btn-primary" style="font-size:12px;white-space:nowrap" onclick="switchView(\'frameworks\')">查看完整论点与开写 →</button></div>' +
-      '<div style="display:flex;gap:6px;flex-wrap:wrap">' + pills + '</div></div>';
+      '<span style="font-size:12px;color:#64748b;margin-left:8px">点下方胶囊直接预览论点或直达成稿 · ' + libSize + ' 框架库 · ' + _escFw(d.model || '') + '</span></div>' +
+      '<button class="btn btn-primary" style="font-size:12px;white-space:nowrap" onclick="switchView(\'frameworks\')">查看全部提案与开写 →</button></div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' + pills + '</div>' +
+      previewHtml + '</div>';
   } catch (e) {}
+}
+
+function toggleOverviewFwPreview(idx) {
+  window._overviewActiveFwIdx = (window._overviewActiveFwIdx === idx) ? -1 : idx;
+  _loadOverviewFrameworkStrip(window._fwProjectsList);
+}
+
+function openFrameworkProposalCard(proposalId) {
+  window._pendingFwScrollId = proposalId;
+  switchView('frameworks');
 }
 
 async function renderFrameworkProposals() {
@@ -7773,14 +7868,28 @@ async function renderFrameworkProposals() {
 
 function _findMatchingProjectForProposal(p) {
   var projs = window._fwProjectsList || [];
-  var fwName = (p.framework_name || '').trim();
-  var titlePrefix = (p.working_title || '').trim().slice(0, 8);
+  var pidCode = (p.proposal_id || '').trim().toLowerCase();
+  var fwName = (p.framework_name || '').trim().toLowerCase();
+  var wTitle = (p.working_title || '').trim();
+  // 取拟定标题冒号前的核心钩子（如“省 Token 还是买上限”）以及前 8 字做双向鲁棒匹配
+  var hookHead = wTitle.split(/[：:]/)[0].trim().toLowerCase();
+  var titlePrefix = wTitle.slice(0, 8).toLowerCase();
+  var fwIds = (p.source_framework_ids || []).map(function(x) { return String(x || '').toLowerCase(); });
+
   for (var i = 0; i < projs.length; i++) {
     var pr = projs[i];
     if (!pr.article_file && pr.stage === 'failed') continue;
-    var hay = ((pr.topic || '') + ' ' + (pr.article_title || '')).toLowerCase();
-    if ((fwName && hay.indexOf(fwName.toLowerCase()) !== -1) || (titlePrefix && hay.indexOf(titlePrefix.toLowerCase()) !== -1)) {
+    var hay = ((pr.topic || '') + ' ' + (pr.article_title || '') + ' ' + (pr.notes || '')).toLowerCase();
+    if (pidCode && (hay.indexOf('proposal:' + pidCode) !== -1 || hay.indexOf('【' + pidCode) !== -1 || hay.indexOf('[' + pidCode + ']') !== -1)) {
       return pr;
+    }
+    if ((fwName && hay.indexOf(fwName) !== -1) ||
+        (hookHead && hookHead.length >= 5 && hay.indexOf(hookHead) !== -1) ||
+        (titlePrefix && titlePrefix.length >= 6 && hay.indexOf(titlePrefix) !== -1)) {
+      return pr;
+    }
+    for (var fi = 0; fi < fwIds.length; fi++) {
+      if (fwIds[fi] && hay.indexOf(fwIds[fi]) !== -1) return pr;
     }
   }
   return null;
@@ -7843,7 +7952,8 @@ function _paintFrameworkProposalsView(data) {
       var prompts = p.founder_prompts || [];
       var sources = p.matched_sources || [];
 
-      html += '<div style="background:#fff;border:1px solid #dbeafe;border-radius:14px;padding:20px 22px;box-shadow:0 1px 4px rgba(15,23,42,0.04)">';
+      var cardPid = p.proposal_id || ('P' + (idx + 1));
+      html += '<div id="fw-card-' + _escFw(cardPid) + '" style="background:#fff;border:1px solid #dbeafe;border-radius:14px;padding:20px 22px;box-shadow:0 1px 4px rgba(15,23,42,0.04);scroll-margin-top:20px;transition:box-shadow 0.3s,border-color 0.3s">';
 
       // Card header
       html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:10px">';
@@ -7965,6 +8075,22 @@ function _paintFrameworkProposalsView(data) {
 
   content.innerHTML = html;
   if (window._fwDrawerOpen) _renderFrameworkLibraryDrawer();
+  if (window._pendingFwScrollId) {
+    var targetId = 'fw-card-' + window._pendingFwScrollId;
+    window._pendingFwScrollId = null;
+    setTimeout(function() {
+      var el = document.getElementById(targetId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        el.style.borderColor = '#2563eb';
+        el.style.boxShadow = '0 0 0 3px rgba(37,99,235,0.22)';
+        setTimeout(function() {
+          el.style.borderColor = '#dbeafe';
+          el.style.boxShadow = '0 1px 4px rgba(15,23,42,0.04)';
+        }, 2800);
+      }
+    }, 80);
+  }
 }
 
 async function toggleFrameworkLibraryDrawer() {
@@ -8084,7 +8210,8 @@ async function launchProposalWriting(idx) {
   if (!p) return;
   var noteEl = document.getElementById('fw-note-' + idx);
   var userNote = noteEl ? noteEl.value.trim() : '';
-  var topicTitle = '【' + (p.framework_name || '原创框架') + '】' + (p.working_title || '');
+  var pidLabel = p.proposal_id ? (p.proposal_id + ' · ') : '';
+  var topicTitle = '【' + pidLabel + (p.framework_name || '原创框架') + '】' + (p.working_title || '');
   var ctxParts = [
     '【原创框架名】' + (p.framework_name || '') + '（引用框架：' + (p.source_framework_ids || []).join(', ') + '）',
     '【核心反常识论点】' + (p.contrarian_thesis || ''),
