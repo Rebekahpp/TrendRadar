@@ -3157,19 +3157,47 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             with open(fpath, "w", encoding="utf-8") as f:
                 f.write(front_matter + cleaned_body)
 
+            is_autosave = bool(body.get("autosave"))
             if project_id:
                 try:
+                    pid_int = int(project_id)
                     m_h1 = re.search(r"^#\s+(.+)$", cleaned_body, re.M)
                     if m_h1:
-                        _update_project(int(project_id), article_title=m_h1.group(1).strip())
-                    _record_article_revision(
-                        int(project_id),
-                        cleaned_body.strip(),
-                        source_type=str(body.get("source_type") or "manual"),
-                        user_instruction=str(body.get("note") or "手动编辑 / 局部润色保存"),
-                        change_summary="人工直接编辑或局部润色落盘保存",
-                        model_used="human",
-                    )
+                        _update_project(pid_int, article_title=m_h1.group(1).strip())
+                    if is_autosave:
+                        # 边改边存：若最新一条已经是 autosave，则原地更新内容与时间，避免每打一句话刷爆历史版本列表
+                        conn_as = _workflow_conn()
+                        conn_as.row_factory = sqlite3.Row
+                        latest_rev = conn_as.execute(
+                            "SELECT id, source_type FROM article_revisions WHERE project_id = ? ORDER BY version_num DESC LIMIT 1",
+                            (pid_int,),
+                        ).fetchone()
+                        if latest_rev and latest_rev["source_type"] == "autosave":
+                            conn_as.execute(
+                                "UPDATE article_revisions SET content=?, word_count=?, created_at=? WHERE id=?",
+                                (cleaned_body.strip(), len(cleaned_body.strip()), datetime.now().isoformat(), latest_rev["id"]),
+                            )
+                            conn_as.commit()
+                            conn_as.close()
+                        else:
+                            conn_as.close()
+                            _record_article_revision(
+                                pid_int,
+                                cleaned_body.strip(),
+                                source_type="autosave",
+                                user_instruction="实时边改边存",
+                                change_summary="人工就地编辑实时自动保存快照",
+                                model_used="human",
+                            )
+                    else:
+                        _record_article_revision(
+                            pid_int,
+                            cleaned_body.strip(),
+                            source_type=str(body.get("source_type") or "manual"),
+                            user_instruction=str(body.get("note") or "手动编辑 / 局部润色保存"),
+                            change_summary="人工直接编辑或局部润色落盘保存",
+                            model_used="human",
+                        )
                 except Exception:
                     pass
 
@@ -3182,8 +3210,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 except Exception:
                     pass
 
-            _audit(self._audit_actor(), "article.save_edit", target=os.path.basename(fpath), detail=f"len={len(cleaned_body)}")
-            self._json({"ok": True, "file": fpath, "word_count": len(cleaned_body), "title": new_title})
+            if not is_autosave:
+                _audit(self._audit_actor(), "article.save_edit", target=os.path.basename(fpath), detail=f"len={len(cleaned_body)}")
+            self._json({"ok": True, "file": fpath, "word_count": len(cleaned_body), "title": new_title, "autosave": is_autosave})
         except Exception as e:
             self._json({"ok": False, "error": _safe_err(e)})
 

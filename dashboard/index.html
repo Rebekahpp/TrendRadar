@@ -1977,16 +1977,18 @@ async function loadAll() {
   availableDates = Array.isArray(dates) ? dates : [];
   renderStats(stats);
   renderSourceNav(stats);
-  renderTags();
-  renderContent();
-  renderTopicBench();
-  loadAIAnalysis();
   const s = typeof stats === 'object' && stats.date ? stats : { date: new Date().toISOString().slice(0,10), news_total: 0, rss_total: 0 };
   document.getElementById('page-meta').textContent =
     s.date + ' \u00b7 热榜 ' + s.news_total + ' 条 \u00b7 RSS ' + s.rss_total + ' 条 \u00b7 每30分钟更新';
   document.getElementById('total-badge').textContent = s.news_total + s.rss_total;
   document.getElementById('ai-badge').textContent = aiFiltered.length;
-  // Auto-fetch missing page texts after rendering
+  // 严禁在用户正在阅读/编辑文章或查看框架提案时后台强刷 DOM 冲掉编辑内容！
+  if (window._visualEditMode || window._mdEditMode || currentView === 'analysis' || currentView === 'frameworks') {
+    return;
+  }
+  renderTags();
+  renderContent();
+  renderTopicBench();
   setTimeout(_autoFetchMissingPageTexts, 500);
 }
 
@@ -3714,8 +3716,8 @@ async function _refreshRunningJobs() {
       container.innerHTML = html;
       setTimeout(function() { if (currentView === 'analysis') _refreshRunningJobs(); }, 3000);
     } else {
-      // 如果用户 30 秒内有交互（选观点/切换文章），不要全量刷新打断操作
-      if (Date.now() - _pipelineLastUserAction < 30000) {
+      // 如果用户正在改字编辑中，或 30 秒内有交互，绝不全量重刷页面冲掉未保存内容
+      if (window._visualEditMode || window._mdEditMode || Date.now() - _pipelineLastUserAction < 30000) {
         // 只更新 running jobs 区域为空，不重新渲染整个列表
         container.innerHTML = '';
         setTimeout(function() { if (currentView === 'analysis') _refreshRunningJobs(); }, 5000);
@@ -4643,20 +4645,20 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button class="btn" style="font-size:11.5px" onclick="runSectionPolish()">🔄 再换一种写法</button>' +
         '<button class="btn btn-primary" style="font-size:12px;background:#059669;border-color:#059669" onclick="applyPolishedSection()">✅ 替换进全文并保存</button></div></div>' +
         '</div>';
-      stageHtml += '<textarea id="article-md-textarea" style="display:none;width:100%;box-sizing:border-box;min-height:680px;padding:28px 36px;border:none;outline:none;font-size:var(--art-font-size,15.5px);line-height:var(--art-line-height,1.9);letter-spacing:var(--art-letter-spacing,0.02em);font-family:ui-monospace,SFMono-Regular,Menlo,\'PingFang SC\',monospace;resize:vertical;background:#fffef7;color:#0f172a"></textarea>';
-      // 阅读与所见即所得直改区域（支持段落悬停就地改、双击直改、底部随手悬浮保存条，全程零跳滚）
-      stageHtml += '<div id="block-hover-pill" style="display:none;position:absolute;z-index:35;background:rgba(255,255,255,0.97);border:1px solid #93c5fd;border-radius:999px;padding:3px 6px;box-shadow:0 4px 14px rgba(15,23,42,0.12);gap:4px;align-items:center;backdrop-filter:blur(6px)">' +
-        '<button type="button" onclick="editHoveredBlock(event)" style="border:none;background:#eff6ff;color:#1d4ed8;border-radius:999px;padding:3px 9px;font-size:11.5px;font-weight:700;cursor:pointer" title="直接在此段落原地改字，不跳滚">✏️ 改这段</button>' +
-        '<button type="button" onclick="polishHoveredBlock(event)" style="border:none;background:#f5f3ff;color:#6d28d9;border-radius:999px;padding:3px 8px;font-size:11px;font-weight:600;cursor:pointer" title="就地弹出 AI 润色替换此段">✨ 润色</button>' +
-        '<button type="button" onclick="quoteHoveredBlockToCoEdit(event)" style="border:none;background:#f8fafc;color:#475569;border-radius:999px;padding:3px 8px;font-size:11px;font-weight:600;cursor:pointer" title="将此段引用到右侧共创框提修改意见">💬 引用</button>' +
+      stageHtml += '<textarea id="article-md-textarea" oninput="scheduleArticleAutosave()" oncompositionstart="window._imeComposing=true" oncompositionend="window._imeComposing=false;scheduleArticleAutosave()" style="display:none;width:100%;box-sizing:border-box;min-height:680px;padding:28px 36px;border:none;outline:none;font-size:var(--art-font-size,15.5px);line-height:var(--art-line-height,1.9);letter-spacing:var(--art-letter-spacing,0.02em);font-family:ui-monospace,SFMono-Regular,Menlo,\'PingFang SC\',monospace;resize:vertical;background:#fffef7;color:#0f172a"></textarea>';
+      // 阅读与所见即所得直改区域（支持段落悬停就地改、双击直改、1秒静默边改边存，全程零跳滚）
+      stageHtml += '<div id="block-hover-pill" style="display:none;position:absolute;z-index:35;background:rgba(255,255,255,0.98);border:1px solid #93c5fd;border-radius:999px;padding:2px 6px;box-shadow:0 3px 12px rgba(15,23,42,0.10);gap:4px;align-items:center;backdrop-filter:blur(6px)">' +
+        '<button type="button" onclick="editHoveredBlock(event)" style="border:none;background:#eff6ff;color:#1d4ed8;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;cursor:pointer" title="直接在此段落原地改字，自动边改边存">✏️ 改这段</button>' +
+        '<button type="button" onclick="polishHoveredBlock(event)" style="border:none;background:#f5f3ff;color:#6d28d9;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer" title="就地弹出 AI 润色替换此段">✨ 润色</button>' +
+        '<button type="button" onclick="quoteHoveredBlockToCoEdit(event)" style="border:none;background:#f8fafc;color:#475569;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer" title="将此段引用到右侧共创框提修改意见">💬 引用</button>' +
         '</div>';
       stageHtml += '<div id="floating-edit-dock" style="display:none;position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:960;background:rgba(15,23,42,0.94);color:#fff;padding:8px 14px;border-radius:999px;box-shadow:0 10px 30px rgba(15,23,42,0.32);align-items:center;gap:8px;backdrop-filter:blur(8px);border:1px solid rgba(148,163,184,0.3)">' +
-        '<span style="font-size:12px;font-weight:700;color:#93c5fd;padding-left:4px">🖊️ 就地编辑中</span>' +
-        '<button type="button" onmousedown="event.preventDefault();document.execCommand(\'bold\')" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.1);color:#fff;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:800;cursor:pointer" title="选中文字加粗 (⌘B)">B 加粗</button>' +
+        '<span id="autosave-live-indicator" style="font-size:12px;font-weight:700;color:#86efac;padding-left:4px">☁️ 实时自动保存已开启</span>' +
+        '<button type="button" onmousedown="event.preventDefault();document.execCommand(\'bold\');scheduleArticleAutosave()" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.1);color:#fff;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:800;cursor:pointer" title="选中文字加粗 (⌘B)">B 加粗</button>' +
         '<button type="button" onclick="stepTypoSize(-1)" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11px;cursor:pointer" title="调小字号">A-</button>' +
         '<button type="button" onclick="stepTypoSize(1)" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11px;cursor:pointer" title="调大字号">A+</button>' +
-        '<button type="button" onclick="cancelVisualDirectEdit()" style="border:1px solid rgba(255,255,255,0.25);background:transparent;color:#cbd5e1;border-radius:999px;padding:4px 10px;font-size:11.5px;cursor:pointer">↩ 取消</button>' +
-        '<button id="btn-floating-save" type="button" onclick="saveArticleMdEdit()" style="border:none;background:#10b981;color:#fff;border-radius:999px;padding:5px 14px;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 2px 10px rgba(16,185,129,0.45)">💾 保存修改 (⌘S)</button>' +
+        '<button type="button" onclick="cancelVisualDirectEdit()" style="border:1px solid rgba(255,255,255,0.25);background:transparent;color:#cbd5e1;border-radius:999px;padding:4px 10px;font-size:11.5px;cursor:pointer" title="撤销本次打开编辑后的改动">↩ 撤销本次</button>' +
+        '<button id="btn-floating-save" type="button" onclick="saveArticleMdEdit()" style="border:none;background:#10b981;color:#fff;border-radius:999px;padding:5px 14px;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 2px 10px rgba(16,185,129,0.45)">✓ 完成并收起 (⌘S)</button>' +
         '</div>';
       stageHtml += '<div id="inline-polish-modal" style="display:none;position:fixed;inset:0;z-index:980;background:rgba(15,23,42,0.38);align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)this.style.display=\'none\'">' +
         '<div style="background:#fff;border-radius:14px;max-width:640px;width:100%;padding:18px 20px;box-shadow:0 20px 50px rgba(15,23,42,0.25);border:1px solid #ddd6fe">' +
@@ -4678,10 +4680,10 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button type="button" class="btn" style="font-size:12px" onclick="runInlineModalPolish()">🔄 换一版</button>' +
         '<button type="button" class="btn btn-primary" style="background:#059669;border-color:#059669;font-size:12px" onclick="applyInlineModalPolish()">💾 替换此段并保存</button></div></div>' +
         '</div></div>';
-      stageHtml += '<div id="article-editor" class="md-rendered" onmousemove="handleArticleBlockHover(event)" ondblclick="handleArticleDblClickEdit(event)" onkeydown="handleArticleEditorKeydown(event)" style="margin:0 auto;padding:34px 42px 48px;overflow-wrap:break-word;word-break:break-word;outline:none;min-height:420px">';
+      stageHtml += '<div id="article-editor" class="md-rendered" oninput="scheduleArticleAutosave()" oncompositionstart="window._imeComposing=true" oncompositionend="window._imeComposing=false;scheduleArticleAutosave()" onmousemove="handleArticleBlockHover(event)" ondblclick="handleArticleDblClickEdit(event)" onkeydown="handleArticleEditorKeydown(event)" style="margin:0 auto;padding:34px 42px 48px;overflow-wrap:break-word;word-break:break-word;outline:none;min-height:420px">';
       stageHtml += renderMarkdown(_articleContent);
       stageHtml += '</div></div></div>';
-      setTimeout(function() { applySavedTypoPrefs(); }, 20);
+      setTimeout(function() { applySavedTypoPrefs(); checkLocalUnsavedDraftRecovery(); }, 30);
 
       // === 右栏：随手编辑条 + 元数据 + 八维审核结果 + 多轮共创 + 操作（独立 sticky 常驻右侧） ===
       stageHtml += '<div id="article-right-inspector" class="article-right-sticky" style="display:' + (_focusReader ? 'none' : 'flex') + '">';
@@ -7669,14 +7671,16 @@ document.getElementById('search').addEventListener('input', async function(e) {
   renderContent();
   renderTopicBench();
   loadAIAnalysis();
-  // 第二步：后台加载大量全量新闻数据
+  // 第二步：后台加载大量全量新闻数据（仅当前仍在资讯流视图时才重绘，严禁冲掉已打开的内容生产线或文章编辑区）
   var [news, rss] = await Promise.all([
     fetchJSON('/api/news'),
     fetchJSON('/api/rss'),
   ]);
   allNews = news;
   allRss = rss;
-  renderContent();
+  if (!window._visualEditMode && !window._mdEditMode && (currentView === 'all' || currentView === 'hot' || currentView === 'rss' || currentView.indexOf('source:') === 0 || currentView.indexOf('feed:') === 0)) {
+    renderContent();
+  }
 })();
 updateNavVisibility();
 setInterval(loadAll, 5 * 60 * 1000);
@@ -8540,7 +8544,8 @@ function handleArticleBlockHover(e) {
 
   var shellRect = shellEl.getBoundingClientRect();
   var blkRect = blk.getBoundingClientRect();
-  var topPx = Math.max(44, blkRect.top - shellRect.top - 12);
+  // 上浮到段落上方留白处（-26px），完全不遮挡段落第一行末尾的文字
+  var topPx = Math.max(40, blkRect.top - shellRect.top - 26);
   var rightPx = Math.max(12, shellRect.right - blkRect.right + 4);
   pill.style.top = topPx + 'px';
   pill.style.right = rightPx + 'px';
@@ -8715,12 +8720,121 @@ async function applyInlineModalPolish() {
   __toast('✅ 已就地替换该段并保存新版本', 'success');
 }
 
+window._autosaveTimer = null;
+window._autosaveDirty = false;
+window._imeComposing = false;
+
+window.addEventListener('beforeunload', function(e) {
+  if (window._autosaveDirty) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
+function _draftStorageKey(file) {
+  return 'ai-radar-draft:' + String(file || '');
+}
+
+function checkLocalUnsavedDraftRecovery() {
+  if (!window._currentEditFile) return;
+  try {
+    var rawSaved = localStorage.getItem(_draftStorageKey(window._currentEditFile));
+    if (!rawSaved) return;
+    var obj = JSON.parse(rawSaved);
+    if (obj && obj.content && obj.content.trim() && obj.content.trim() !== (window._currentRawMd || '').trim()) {
+      // 若浏览器缓存比磁盘更新（如断网/重启瞬间敲的字），自动恢复并立刻静默落盘！
+      if (Date.now() - (obj.ts || 0) < 12 * 3600 * 1000) {
+        window._currentRawMd = obj.content;
+        var preview = document.getElementById('article-editor');
+        var ta = document.getElementById('article-md-textarea');
+        if (preview && !window._visualEditMode) preview.innerHTML = renderMarkdown(obj.content);
+        if (ta && window._mdEditMode) ta.value = obj.content;
+        _flushSilentAutosave(obj.content);
+        __toast('☁️ 已从本地实时草稿自动恢复刚才未同步的修改', 'success');
+      }
+    }
+  } catch (e) {}
+}
+
+function scheduleArticleAutosave() {
+  if (!window._visualEditMode && !window._mdEditMode) return;
+  if (window._imeComposing) return;
+  _pipelineLastUserAction = Date.now();
+
+  var preview = document.getElementById('article-editor');
+  var ta = document.getElementById('article-md-textarea');
+  var curMd = '';
+  if (window._visualEditMode && preview) {
+    curMd = domToMarkdown(preview);
+  } else if (window._mdEditMode && ta) {
+    curMd = ta.value;
+  }
+  if (!curMd) return;
+
+  // 1) 0 毫秒写本地浏览器缓存（断电/刷新也不丢一字）
+  window._currentRawMd = curMd;
+  window._autosaveDirty = true;
+  if (window._currentEditFile) {
+    try {
+      localStorage.setItem(_draftStorageKey(window._currentEditFile), JSON.stringify({ content: curMd, ts: Date.now() }));
+    } catch (e) {}
+  }
+
+  var ind = document.getElementById('autosave-live-indicator');
+  var statusEl = document.getElementById('article-editor-status');
+  if (ind) { ind.textContent = '🟡 正在自动保存…'; ind.style.color = '#fde68a'; }
+  if (statusEl) statusEl.innerHTML = '🟡 <span style="color:#b45309;font-weight:600">正在边改边存…（纯文本落盘，0 模型消耗）</span>';
+
+  // 2) 停手 900ms 静默落盘写回服务器 .md 文件（不刷新 DOM、不打断光标与输入法）
+  if (window._autosaveTimer) clearTimeout(window._autosaveTimer);
+  window._autosaveTimer = setTimeout(function() {
+    _flushSilentAutosave(curMd);
+  }, 900);
+}
+
+async function _flushSilentAutosave(mdContent) {
+  if (!window._currentEditFile || !mdContent) return;
+  try {
+    var resp = await fetch('/api/save-article', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        file: window._currentEditFile,
+        content: mdContent,
+        project_id: window._currentEditPid,
+        autosave: true
+      })
+    });
+    var d = await resp.json();
+    if (d && d.ok) {
+      window._autosaveDirty = false;
+      try { localStorage.removeItem(_draftStorageKey(window._currentEditFile)); } catch (e) {}
+      var nowStr = new Date().toTimeString().slice(0, 8);
+      var ind = document.getElementById('autosave-live-indicator');
+      var statusEl = document.getElementById('article-editor-status');
+      if (ind) { ind.textContent = '☁️ 已自动保存 ' + nowStr; ind.style.color = '#86efac'; }
+      if (statusEl) statusEl.innerHTML = '☁️ <strong style="color:#059669">已实时自动保存（' + nowStr + ' · ' + (d.word_count || mdContent.length) + ' 字）</strong>，继续直接改即可';
+      if (window._currentEditPid) loadArticleVersions(window._currentEditPid, window._currentEditFile);
+    }
+  } catch (err) {
+    var ind2 = document.getElementById('autosave-live-indicator');
+    if (ind2) { ind2.textContent = '⚠️ 暂存浏览器缓存（待重连同步）'; ind2.style.color = '#fca5a5'; }
+  }
+}
+
 function cancelVisualDirectEdit() {
+  if (window._autosaveTimer) { clearTimeout(window._autosaveTimer); window._autosaveTimer = null; }
+  window._autosaveDirty = false;
+  if (window._currentEditFile) {
+    try { localStorage.removeItem(_draftStorageKey(window._currentEditFile)); } catch (e) {}
+  }
   var preview = document.getElementById('article-editor');
   var statusEl = document.getElementById('article-editor-status');
   var sy = window.scrollY;
   if (window._preEditRawMd != null) {
     window._currentRawMd = window._preEditRawMd;
+    // 把撤销后的原版同步回服务器磁盘
+    _flushSilentAutosave(window._preEditRawMd);
   }
   window._visualEditMode = false;
   if (preview) {
@@ -8728,7 +8842,7 @@ function cancelVisualDirectEdit() {
     preview.innerHTML = renderMarkdown(window._currentRawMd || '');
   }
   _syncEditButtonsUI(false);
-  if (statusEl) statusEl.innerHTML = '💡 已取消未保存改动，恢复原内容';
+  if (statusEl) statusEl.innerHTML = '↩ 已撤销本次编辑改动并恢复进入编辑前的状态';
   window.scrollTo(0, sy);
 }
 
@@ -8739,6 +8853,11 @@ function toggleVisualDirectEdit(targetBlock, clickX, clickY) {
   var statusEl = document.getElementById('article-editor-status');
   if (!preview) return;
 
+  if (window._autosaveTimer) { clearTimeout(window._autosaveTimer); window._autosaveTimer = null; }
+  window._autosaveDirty = false;
+  if (window._currentEditFile) {
+    try { localStorage.removeItem(_draftStorageKey(window._currentEditFile)); } catch (e) {}
+  }
   var savedScrollY = window.scrollY;
 
   // If currently in raw MD mode, sync MD to preview first
@@ -8817,6 +8936,11 @@ async function saveArticleMdEdit() {
   var btnToggle = document.getElementById('btn-toggle-md-edit');
   if (!window._currentEditFile) return;
 
+  if (window._autosaveTimer) { clearTimeout(window._autosaveTimer); window._autosaveTimer = null; }
+  window._autosaveDirty = false;
+  if (window._currentEditFile) {
+    try { localStorage.removeItem(_draftStorageKey(window._currentEditFile)); } catch (e) {}
+  }
   var savedScrollY = window.scrollY;
   var newText = '';
   if (window._visualEditMode && preview) {
@@ -9079,7 +9203,7 @@ async function loadArticleVersions(pid, articleFile) {
     }
     listEl.innerHTML = vers.map(function(v, idx) {
       var isCurrent = idx === 0;
-      var srcBadge = v.source_type === 'initial' ? '📌 基线' : (v.source_type === 'manual' ? '✏️ 手改' : '🤖 对话精修');
+      var srcBadge = v.source_type === 'initial' ? '📌 基线' : (v.source_type === 'autosave' ? '☁️ 自动保存' : (v.source_type === 'manual' ? '✏️ 手改' : '🤖 对话精修'));
       var timeShort = String(v.created_at || '').replace('T', ' ').slice(5, 16);
       var rollbackBtn = isCurrent
         ? '<span style="font-size:10.5px;color:#059669;font-weight:700">● 当前生效</span>'
