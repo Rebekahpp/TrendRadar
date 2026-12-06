@@ -8502,8 +8502,38 @@ function handleArticleEditorKeydown(e) {
       saveArticleMdEdit();
     }
   } else if (e.key === 'Escape' && window._visualEditMode) {
-    cancelVisualDirectEdit();
+    // 按 Esc 默认保存并退出编辑态（绝不丢字！）
+    e.preventDefault();
+    saveArticleMdEdit(true);
   }
+}
+
+// 全局捕获 Cmd+S / Ctrl+S（防浏览器弹出“保存网页”框）以及点击正文外部区域自动保存退出
+if (!window._arEditorGlobalHooksBound) {
+  window._arEditorGlobalHooksBound = true;
+  window.addEventListener('keydown', function(e) {
+    if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'S')) {
+      if (window._visualEditMode || window._mdEditMode) {
+        e.preventDefault();
+        saveArticleMdEdit();
+      }
+    }
+  });
+  document.addEventListener('mousedown', function(e) {
+    if (!window._visualEditMode) return;
+    var preview = document.getElementById('article-editor');
+    if (!preview) return;
+    var t = e.target;
+    // 点在正文区内部、底部浮动条、视野调节条、或快捷按钮区时不触发退出
+    if (preview.contains(t)) return;
+    var keepIds = ['floating-edit-dock', 'article-typo-bar', 'block-hover-pill', 'btn-typo-settings', 'btn-toggle-visual-edit', 'btn-sticky-visual-edit', 'btn-save-md-edit', 'btn-sticky-save', 'btn-toggle-md-edit'];
+    for (var i = 0; i < keepIds.length; i++) {
+      var el = document.getElementById(keepIds[i]);
+      if (el && (el === t || el.contains(t))) return;
+    }
+    // 只要点出了正在改的文字区域，默认立即保存并退出编辑态！
+    saveArticleMdEdit(true);
+  }, true);
 }
 
 window._hoveredArticleBlock = null;
@@ -8571,9 +8601,9 @@ function _syncEditButtonsUI(isEditing) {
     btnVis.style.background = isEditing ? '#dbeafe' : '#eff6ff';
   }
   if (btnStickyVis) {
-    btnStickyVis.textContent = isEditing ? '↩ 取消改字' : '✏️ 就地改字';
-    btnStickyVis.style.background = isEditing ? '#fef3c7' : '#fff';
-    btnStickyVis.style.color = isEditing ? '#92400e' : '#1d4ed8';
+    btnStickyVis.textContent = isEditing ? '✓ 完成并保存' : '✏️ 就地改字';
+    btnStickyVis.style.background = isEditing ? '#ecfdf5' : '#fff';
+    btnStickyVis.style.color = isEditing ? '#059669' : '#1d4ed8';
   }
   if (btnSave) btnSave.style.display = isEditing ? '' : 'none';
   if (btnStickySave) btnStickySave.style.display = isEditing ? '' : 'none';
@@ -8785,11 +8815,11 @@ function scheduleArticleAutosave() {
   if (ind) { ind.textContent = '🟡 正在自动保存…'; ind.style.color = '#fde68a'; }
   if (statusEl) statusEl.innerHTML = '🟡 <span style="color:#b45309;font-weight:600">正在边改边存…（纯文本落盘，0 模型消耗）</span>';
 
-  // 2) 停手 900ms 静默落盘写回服务器 .md 文件（不刷新 DOM、不打断光标与输入法）
+  // 2) 停手 600ms 静默落盘写回服务器 .md 文件（不刷新 DOM、不打断光标与输入法）
   if (window._autosaveTimer) clearTimeout(window._autosaveTimer);
   window._autosaveTimer = setTimeout(function() {
     _flushSilentAutosave(curMd);
-  }, 900);
+  }, 600);
 }
 
 async function _flushSilentAutosave(mdContent) {
@@ -8871,7 +8901,8 @@ function toggleVisualDirectEdit(targetBlock, clickX, clickY) {
   }
 
   if (window._visualEditMode && !targetBlock) {
-    cancelVisualDirectEdit();
+    // 再次点击“退出改字 / 完成并保存”默认保存改动，绝不丢弃！
+    saveArticleMdEdit(true);
     return;
   }
 
@@ -8926,7 +8957,7 @@ function toggleArticleMdEditor() {
   }
 }
 
-async function saveArticleMdEdit() {
+async function saveArticleMdEdit(silentAuto) {
   var ta = document.getElementById('article-md-textarea');
   var preview = document.getElementById('article-editor');
   var statusEl = document.getElementById('article-editor-status');
@@ -8951,6 +8982,20 @@ async function saveArticleMdEdit() {
     newText = window._currentRawMd || '';
   }
 
+  // 若内容完全未变化且为自动退出，直接平顺退出，无需多发请求
+  if (silentAuto && window._preEditRawMd != null && newText.trim() === String(window._preEditRawMd).trim()) {
+    if (preview) {
+      preview.removeAttribute('contenteditable');
+      Array.prototype.forEach.call(preview.querySelectorAll('.md-active-edit-block'), function(el) {
+        el.classList.remove('md-active-edit-block');
+      });
+    }
+    window._visualEditMode = false;
+    _syncEditButtonsUI(false);
+    window.scrollTo(0, savedScrollY);
+    return;
+  }
+
   if (btnSave) { btnSave.disabled = true; btnSave.textContent = '⏳ 保存中...'; }
   if (btnFloatSave) { btnFloatSave.disabled = true; btnFloatSave.textContent = '⏳ 保存中...'; }
   if (btnStickySave) { btnStickySave.disabled = true; btnStickySave.textContent = '⏳...'; }
@@ -8961,7 +9006,8 @@ async function saveArticleMdEdit() {
       body: JSON.stringify({
         file: window._currentEditFile,
         content: newText,
-        project_id: window._currentEditPid
+        project_id: window._currentEditPid,
+        autosave: !!silentAuto
       })
     });
     var d = await resp.json();
@@ -8980,14 +9026,15 @@ async function saveArticleMdEdit() {
     _syncEditButtonsUI(false);
     if (btnToggle) btnToggle.textContent = '</> MD源码';
     window.scrollTo(0, savedScrollY);
-    if (statusEl) statusEl.innerHTML = '✅ <strong style="color:#059669">已就地保存为新版本（' + (d.word_count || newText.length) + ' 字）</strong>，底层 Markdown 已同步更新';
+    var nowStr = new Date().toTimeString().slice(0, 8);
+    if (statusEl) statusEl.innerHTML = '☁️ <strong style="color:#059669">已自动保存（' + nowStr + ' · ' + (d.word_count || newText.length) + ' 字）</strong>';
     if (window._currentEditPid) loadArticleVersions(window._currentEditPid, window._currentEditFile);
-    __toast('✅ 修改已原地保存（页面位置保持不变）', 'success');
+    __toast(silentAuto ? '☁️ 已自动保存刚才的修改' : '✅ 修改已原地保存（页面位置保持不变）', 'success');
   } catch (e) {
     alert('保存失败：' + (e.message || e));
   } finally {
     if (btnSave) { btnSave.disabled = false; btnSave.textContent = '💾 保存修改 (⌘S)'; }
-    if (btnFloatSave) { btnFloatSave.disabled = false; btnFloatSave.textContent = '💾 保存修改 (⌘S)'; }
+    if (btnFloatSave) { btnFloatSave.disabled = false; btnFloatSave.textContent = '✓ 完成并收起 (⌘S)'; }
     if (btnStickySave) { btnStickySave.disabled = false; btnStickySave.textContent = '💾 保存 (⌘S)'; }
   }
 }
