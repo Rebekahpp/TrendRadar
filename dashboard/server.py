@@ -997,8 +997,58 @@ def _get_project(pid: int):
     return result
 
 
+_STALE_TTL_DAYS = int(os.environ.get("STALE_TTL_DAYS", "30"))
+_LAST_STALE_SWEEP_TS = 0.0
+_STALE_SWEEP_INTERVAL = 6 * 3600  # 自动巡检周期：每 6 小时
+
+
+def _sweep_stale_to_cold_palace(days: int = None, force: bool = False) -> dict:
+    """超过 N 天（默认 30 天）未发布/未推进的选题、草稿与失败项自动打入冷宫（stage='archived'）。
+    绝不动已发布（published）文章，也不删文件，随时可从「❄️ 冷宫」重新激活。
+    """
+    global _LAST_STALE_SWEEP_TS
+    now_ts = time.time()
+    ttl_days = max(1, int(days if days is not None else _STALE_TTL_DAYS))
+    if not force and (now_ts - _LAST_STALE_SWEEP_TS) < _STALE_SWEEP_INTERVAL:
+        return {"skipped": True, "archived_projects": 0, "ttl_days": ttl_days}
+
+    _LAST_STALE_SWEEP_TS = now_ts
+    cutoff_dt = datetime.now() - timedelta(days=ttl_days)
+    cutoff_iso = cutoff_dt.isoformat()
+    now_iso = datetime.now().isoformat()
+    archived_count = 0
+    try:
+        conn = _workflow_conn()
+        conn.row_factory = sqlite3.Row
+        stale_rows = conn.execute(
+            """SELECT id, stage, topic, updated_at, created_at FROM projects
+               WHERE stage IN ('analysis', 'insights', 'writing', 'review', 'human_review', 'ready', 'failed')
+                 AND COALESCE(NULLIF(updated_at, ''), created_at) < ?""",
+            (cutoff_iso,),
+        ).fetchall()
+        for r in stale_rows:
+            conn.execute(
+                "UPDATE projects SET stage = 'archived', updated_at = ? WHERE id = ?",
+                (now_iso, r["id"]),
+            )
+            conn.execute(
+                "INSERT INTO project_events (project_id, event_type, detail, created_at) VALUES (?, 'auto_archived', ?, ?)",
+                (r["id"], f"超过 {ttl_days} 天未完成（原阶段: {r['stage']}），自动打入冷宫", now_iso),
+            )
+            archived_count += 1
+        conn.commit()
+        conn.close()
+        if archived_count > 0:
+            _analyses_cache.clear()
+            print(f"[ColdPalace] Auto-archived {archived_count} stale projects older than {ttl_days}d")
+    except Exception as e:
+        print(f"[ColdPalace] Sweep error: {e}")
+    return {"skipped": False, "archived_projects": archived_count, "ttl_days": ttl_days}
+
+
 _init_workflow_db()
 _ensure_topic_events_tables()
+_sweep_stale_to_cold_palace(force=True)
 
 
 def get_today():
@@ -2197,10 +2247,19 @@ def _get_frameworks_payload(params=None) -> dict:
 
 
 def _get_framework_proposals_payload() -> dict:
-    """Return latest generated cross-news framework proposals."""
+    """Return latest generated cross-news framework proposals (auto-expire > 30 days)."""
     try:
         from article.framework_engine import get_latest_framework_proposals
-        return {"ok": True, **get_latest_framework_proposals()}
+        data = get_latest_framework_proposals() or {}
+        gen_at = str(data.get("generated_at") or data.get("date") or "").strip()
+        if gen_at:
+            try:
+                dt = datetime.fromisoformat(gen_at[:19].replace(" ", "T"))
+                if (datetime.now() - dt).days >= _STALE_TTL_DAYS:
+                    return {"ok": True, "proposals": [], "expired": True, "ttl_days": _STALE_TTL_DAYS}
+            except Exception:
+                pass
+        return {"ok": True, **data}
     except Exception as e:
         return {"ok": False, "proposals": [], "error": _safe_err(e)}
 
@@ -2394,7 +2453,32 @@ def _get_recommendations():
         from article.topic_detector import get_cached_recommendations
         data = get_cached_recommendations()
         recs = data.get("recommendations", [])
-        filtered = [r for r in recs if r.get("topic_title", "") not in _skipped_topics]
+        now_ts = time.time()
+        ttl_sec = _STALE_TTL_DAYS * 86400
+        scan_ts = float(data.get("scan_time") or 0)
+        # 若整批选题缓存已超过 30 天未刷新，直接全部视作过期打入冷宫
+        if scan_ts and (now_ts - scan_ts) > ttl_sec:
+            data["recommendations"] = []
+            data["count"] = 0
+            data["pending_count"] = 0
+            data["expired_count"] = len(recs)
+            return data
+
+        filtered = []
+        expired_count = 0
+        for r in recs:
+            if r.get("topic_title", "") in _skipped_topics:
+                continue
+            item_ts = float(r.get("timestamp") or r.get("detected_ts") or 0)
+            if not item_ts and r.get("detected_at"):
+                try:
+                    item_ts = datetime.fromisoformat(str(r["detected_at"])[:19].replace(" ", "T")).timestamp()
+                except Exception:
+                    item_ts = 0
+            if item_ts and (now_ts - item_ts) > ttl_sec:
+                expired_count += 1
+                continue
+            filtered.append(r)
         # 标注待审批状态
         for r in filtered:
             t = r.get("topic_title", "")
@@ -2404,6 +2488,7 @@ def _get_recommendations():
         data["recommendations"] = filtered
         data["count"] = len(filtered)
         data["pending_count"] = len(_pending_approvals)
+        data["expired_count"] = expired_count
         return data
     except Exception as e:
         return {"recommendations": [], "scan_time": 0, "count": 0, "error": str(e)}
@@ -2508,6 +2593,8 @@ def list_analyses():
     Results are cached for 3 s to handle rapid UI reloads.
     """
     now = time.time()
+    # 定期自动巡检：超过 30 天未完成的选题/稿件自动打入冷宫
+    _sweep_stale_to_cold_palace(force=False)
     cached = _analyses_cache
     if cached.get("result") is not None and now - cached.get("ts", 0) < _ANALYSES_CACHE_TTL:
         return cached["result"]
@@ -2564,15 +2651,19 @@ def list_analyses():
 
             stage = "insights" if total > 0 else ("failed" if succeeded == 0 else "analysis")
             project_id = None
+            item_ts = float(data.get("timestamp") or 0) or os.path.getmtime(f)
             if proj:
                 stage = proj["stage"]
                 project_id = proj["id"]
+            elif (now - item_ts) > (_STALE_TTL_DAYS * 86400):
+                # 无关联项目的历史孤儿分析文件超过 30 天自动归入冷宫
+                stage = "archived"
             results.append({
                 "file": f,
                 "topic": topic,
                 "total_insights": total,
                 "models_succeeded": succeeded,
-                "timestamp": data.get("timestamp", 0),
+                "timestamp": item_ts,
                 "stage": stage,
                 "project_id": project_id,
             })
@@ -3026,6 +3117,13 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._upload_cover(body)
         elif path == "/api/set-cover":
             self._set_cover(body)
+        elif path == "/api/archive-stale":
+            days = body.get("days")
+            res = _sweep_stale_to_cold_palace(days=days, force=True)
+            _audit(self._audit_actor(), "cold_palace.sweep", target=f"days={res.get('ttl_days')}", detail=f"archived={res.get('archived_projects')}")
+            self._json({"ok": True, **res})
+        elif path == "/api/generate-promo-copy":
+            self._generate_promo_copy(body)
         elif path == "/api/fetch-page-texts-batch":
             self._fetch_page_texts_batch(body)
         elif path == "/api/article-structure":
@@ -4181,6 +4279,111 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         self._sync_cover_to_project_and_article(project_id, article_file, filename)
         self._json({"ok": True, "filename": filename, "url": f"/api/article-image?file={filename}" if filename else ""})
 
+    def _generate_promo_copy(self, body):
+        """Generate ready-to-paste distribution copy (朋友圈 / 技术老板群 / 置顶互动 / 短帖切片) for an article."""
+        article_file = (body.get("article_file") or "").strip()
+        project_id = body.get("project_id")
+        force = bool(body.get("force", False))
+
+        if project_id and not article_file:
+            row = _get_project(int(project_id))
+            if row:
+                article_file = row.get("article_file") or ""
+        if not article_file:
+            self._json({"ok": False, "error": "article_file is required"})
+            return
+
+        fpath = article_file if os.path.isabs(article_file) else os.path.join(CE_ROOT, article_file)
+        fpath = os.path.realpath(fpath)
+        if not _is_safe_detail_path(fpath) or not os.path.isfile(fpath):
+            self._json({"ok": False, "error": "article file not found"})
+            return
+
+        cache_path = re.sub(r"\.md$", ".promo.json", fpath)
+        if not force and cache_path != fpath and os.path.isfile(cache_path):
+            try:
+                cached = json.loads(open(cache_path, "r", encoding="utf-8").read())
+                if cached and cached.get("moments"):
+                    self._json({"ok": True, "cached": True, **cached})
+                    return
+            except Exception:
+                pass
+
+        raw = open(fpath, "r", encoding="utf-8").read()
+        content = raw
+        if raw.startswith("---"):
+            end = raw.find("---", 3)
+            if end > 0:
+                content = raw[end + 3:].strip()
+        m_h1 = re.search(r"^#\s+(.+)$", content, re.M)
+        title = m_h1.group(1).strip() if m_h1 else os.path.basename(fpath)
+
+        # Pick head + key headings + tail so LLM captures full thesis without huge token spend
+        headings = re.findall(r"^#{2,3}\s+.+$", content, re.M)
+        digest_src = (
+            f"标题：{title}\n\n"
+            f"小标题骨架：\n" + "\n".join(headings[:12]) + "\n\n"
+            f"开头：\n{content[:1800]}\n\n"
+            f"结尾：\n{content[-1800:]}"
+        )
+
+        try:
+            from article.multi_model import (
+                GW_MODEL_BULK,
+                create_chat_completion,
+                resolve_gateway_credentials,
+            )
+            model = GW_MODEL_BULK or "claude-sonnet-5"
+            api_key, api_base = resolve_gateway_credentials(model)
+            if not api_key:
+                self._json({"ok": False, "error": "未配置写作模型密钥"})
+                return
+
+            prompt = (
+                "你是顶级商业科技专栏主理人「蔚满」（公众号《蔚满漫行记》）的个人分发助手。"
+                "请基于下面这篇成稿，生成可以直接复制发出去的推广推荐语。\n\n"
+                "硬性风格要求：\n"
+                "- 绝对禁止油腻营销腔（严禁出现：重磅干货！必看！收藏转发！太炸裂了！保姆级！点击下方！）；\n"
+                "- 语气清醒、克制、有真人实战体感，像聪明朋友在喝茶聊天或在高质量老板群里体面地抛一个真议题；\n"
+                "- 每条 60～130 字，直接可复制，不要加引号包裹整段。\n\n"
+                "严格输出合法 JSON（不要 markdown 代码块）：\n"
+                "{\n"
+                '  "moments": [\n'
+                '    {"label": "清醒算账版（最推荐）", "text": "..."},\n'
+                '    {"label": "松弛随笔版", "text": "..."}\n'
+                "  ],\n"
+                '  "boss_groups": [\n'
+                '    {"label": "诚恳讨论版（创业者/高管群）", "text": "..."},\n'
+                '    {"label": "锋芒议题版（CTO/技术群）", "text": "..."}\n'
+                "  ],\n"
+                '  "pinned_comment": "一条适合发在文章评论区置顶、引导读者留言讨论的互动提问（40-80字）",\n'
+                '  "short_post": "一条适合发即刻/小红书的精炼观点切片（120-200字，带 2-3 个精准话题标签）"\n'
+                "}\n\n"
+                f"=== 文章摘要 ===\n{digest_src}"
+            )
+            text = create_chat_completion(
+                api_key=api_key,
+                api_base=api_base,
+                model=model,
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=1600,
+                temperature=0.6,
+            )
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", (text or "").strip())
+            parsed = json.loads(text)
+            parsed["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+            parsed["model"] = model
+            if cache_path != fpath:
+                try:
+                    with open(cache_path, "w", encoding="utf-8") as cf:
+                        json.dump(parsed, cf, ensure_ascii=False, indent=2)
+                except Exception:
+                    pass
+            _audit(self._audit_actor(), "promo.generate", target=os.path.basename(fpath), detail=f"model={model}")
+            self._json({"ok": True, "cached": False, **parsed})
+        except Exception as e:
+            self._json({"ok": False, "error": _safe_err(e)})
+
     def _analyze_article_structure(self, body):
         """Analyze article argument structure and logical flow using LLM."""
         import httpx
@@ -5296,7 +5499,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                self.send_header("Pragma", "no-cache")
+                self.send_header("Expires", "0")
                 self._send_security_headers()
                 self.end_headers()
                 self.wfile.write(body)

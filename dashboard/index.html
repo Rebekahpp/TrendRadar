@@ -3548,6 +3548,7 @@ async function loadAIAnalysis() {
     var allActiveItems = analysisList.filter(function(a) {
       if (runningPids[a.project_id]) return false;       // 已在顶部进度卡
       if (a.stage === 'failed') return false;            // 失败项归到下方失败区
+      if (a.stage === 'archived') return false;          // 冷宫（超30天未做/手动归档）默认隐藏，点「❄️ 冷宫」查看
       return (a.total_insights || 0) > 0 || postInsightsStages.indexOf(a.stage) >= 0;
     });
     // 按阶段过滤：从完整列表过滤，确保 count 和显示一致
@@ -3558,7 +3559,7 @@ async function loadAIAnalysis() {
 
     var html = '';
 
-    var stageLabels = {analysis: '分析中', insights: '选观点', writing: '写作中', review: '机审中', human_review: '人审', ready: '待发布', published: '已发布', rejected: '已拒绝'};
+    var stageLabels = {analysis: '分析中', insights: '选观点', writing: '写作中', review: '机审中', human_review: '人审', ready: '待发布', published: '已发布', rejected: '已拒绝', archived: '冷宫'};
     var stageCounts = {};
     for (var si = 0; si < analysisList.length; si++) {
       var st = analysisList[si].stage || 'insights';
@@ -3566,28 +3567,30 @@ async function loadAIAnalysis() {
     }
     for (var ri2 = 0; ri2 < runningJobs.length; ri2++) stageCounts['analysis'] = (stageCounts['analysis'] || 0) + 1;
 
-    // 首次打开默认显示全部文章（不自动过滤到某个阶段）
+    // 首次打开默认显示全部活跃文章（不含冷宫）
     if (!_pipelineInitialized) {
       _pipelineStageFilter = null;
       _pipelineInitialized = true;
     }
 
-    var stageOrder = ['analysis', 'insights', 'writing', 'review', 'human_review', 'ready', 'published', 'rejected'];
-    var stageIcons = {analysis: '🔬', insights: '💡', writing: '✍️', review: '🤖', human_review: '👤', ready: '📤', published: '✅', rejected: '❌'};
+    var stageOrder = ['analysis', 'insights', 'writing', 'review', 'human_review', 'ready', 'published', 'rejected', 'archived'];
+    var stageIcons = {analysis: '🔬', insights: '💡', writing: '✍️', review: '🤖', human_review: '👤', ready: '📤', published: '✅', rejected: '❌', archived: '❄️'};
 
     // 生产线概览：各阶段项目数量（可点击过滤）
     var overviewParts = [];
-    var oColors = {analysis:'#3b82f6', insights:'#06b6d4', writing:'#f59e0b', review:'#8b5cf6', human_review:'#ec4899', ready:'#10b981', published:'#059669', rejected:'#ef4444'};
-    // "全部"按钮
-    var allCount = analysisList.length + runningJobs.length;
-    overviewParts.push('<span style="display:inline-flex;align-items:center;gap:3px;padding:3px 10px;border-radius:10px;background:' + (!_pipelineStageFilter ? '#3b82f622' : '#f1f5f9') + ';color:' + (!_pipelineStageFilter ? '#3b82f6' : '#6b7280') + ';font-size:11px;font-weight:600;cursor:pointer;border:1px solid ' + (!_pipelineStageFilter ? '#3b82f6' : 'transparent') + '" onclick="_filterByStage(null)">📊 全部 <strong>' + allCount + '</strong></span>');
+    var oColors = {analysis:'#3b82f6', insights:'#06b6d4', writing:'#f59e0b', review:'#8b5cf6', human_review:'#ec4899', ready:'#10b981', published:'#059669', rejected:'#ef4444', archived:'#64748b'};
+    // "全部"按钮（仅计入活跃+已发布，不含冷宫）
+    var allCount = allActiveItems.length + runningJobs.length;
+    overviewParts.push('<span style="display:inline-flex;align-items:center;gap:3px;padding:3px 10px;border-radius:10px;background:' + (!_pipelineStageFilter ? '#3b82f622' : '#f1f5f9') + ';color:' + (!_pipelineStageFilter ? '#3b82f6' : '#6b7280') + ';font-size:11px;font-weight:600;cursor:pointer;border:1px solid ' + (!_pipelineStageFilter ? '#3b82f6' : 'transparent') + '" onclick="_filterByStage(null)">📊 活跃全部 <strong>' + allCount + '</strong></span>');
     for (var oi = 0; oi < stageOrder.length; oi++) {
       var oStage = stageOrder[oi];
       var oCount = stageCounts[oStage] || 0;
       var isActive = _pipelineStageFilter === oStage;
       var color = oColors[oStage] || '#6b7280';
-      overviewParts.push('<span style="display:inline-flex;align-items:center;gap:3px;padding:3px 10px;border-radius:10px;background:' + (isActive ? color + '22' : oCount > 0 ? color + '10' : '#f9fafb') + ';color:' + (oCount > 0 ? color : '#d1d5db') + ';font-size:11px;font-weight:600;cursor:' + (oCount > 0 ? 'pointer' : 'default') + ';border:1px solid ' + (isActive ? color : 'transparent') + '" ' + (oCount > 0 ? 'onclick="_filterByStage(\'' + oStage + '\')"' : '') + '>' + (stageIcons[oStage] || '') + ' ' + (stageLabels[oStage] || oStage) + ' <strong>' + oCount + '</strong></span>');
+      var titleAttr = oStage === 'archived' ? ' title="超过 30 天未完成的选题/草稿会自动打入冷宫，随时可点开重新激活"' : '';
+      overviewParts.push('<span' + titleAttr + ' style="display:inline-flex;align-items:center;gap:3px;padding:3px 10px;border-radius:10px;background:' + (isActive ? color + '22' : oCount > 0 ? color + '10' : '#f9fafb') + ';color:' + (oCount > 0 ? color : '#d1d5db') + ';font-size:11px;font-weight:600;cursor:' + (oCount > 0 ? 'pointer' : 'default') + ';border:1px solid ' + (isActive ? color : 'transparent') + '" ' + (oCount > 0 ? 'onclick="_filterByStage(\'' + oStage + '\')"' : '') + '>' + (stageIcons[oStage] || '') + ' ' + (stageLabels[oStage] || oStage) + ' <strong>' + oCount + '</strong></span>');
     }
+    overviewParts.push('<button type="button" class="btn" title="立即将超过 30 天未完成的选题、草稿与失败项打入冷宫（不动已发布文章）" style="font-size:11px;padding:3px 8px;color:#64748b;margin-left:auto" onclick="_sweepStaleToColdPalace()">🧹 清理超30天</button>');
     var _plistCollapsed = localStorage.getItem('ai-radar-plist-collapsed') === '1';
     var listToggleBtn = '<button id="btn-toggle-plist" class="btn" style="font-size:11.5px;padding:3px 10px;font-weight:600;background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe" onclick="togglePipelineList()">' +
       (_plistCollapsed ? ('📂 展开文章列表 (' + activeItems.length + ')') : '◀ 收起左侧列表') + '</button>';
@@ -4118,7 +4121,12 @@ function renderAnalysisDetail(container, data) {
   if (stg === 'published') {
     html += '<span style="font-size:13px;color:#16a34a;font-weight:600">✅ 已发布</span>';
   }
-  html += '<button class="btn" style="font-size:12px;color:var(--text-muted)" onclick="_advanceStage(' + pid + ',\'archived\')">📦 归档</button>';
+  if (stg === 'archived') {
+    var reviveTarget = (_currentAnalysisData && _currentAnalysisData._article_file) ? 'human_review' : 'insights';
+    html += '<button class="btn btn-primary" style="font-size:12.5px;background:#0284c7" onclick="_advanceStage(' + pid + ',\'' + reviveTarget + '\')">♻️ 移出冷宫（重新激活）</button>';
+  } else if (pid) {
+    html += '<button class="btn" style="font-size:12px;color:var(--text-muted)" onclick="_advanceStage(' + pid + ',\'archived\')">❄️ 打入冷宫</button>';
+  }
   html += '</div></div>';
 
   html += '</div></div>';
@@ -4961,9 +4969,10 @@ async function _loadStageContentForProject(container, pid, stage) {
         '</div>';
     }
 
-    // 待发布 / 已发布：公众号封面头图工坊 + 公众号排版预览
+    // 待发布 / 已发布：公众号封面头图工坊 + 分发推荐语工坊 + 公众号排版预览
     if ((stage === 'ready' || stage === 'published') && proj.article_file) {
       stageHtml += _renderWechatCoverStudio(proj, pid, false);
+      stageHtml += _renderPromoCopyStudio(proj, pid);
       var htmlFile2 = (proj.article_file || '').replace(/\.md$/, '.wechat.html');
       stageHtml += '<div style="margin-top:12px;border:1px solid #e2e8f0;border-radius:10px;background:white;padding:14px">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">' +
@@ -9444,6 +9453,95 @@ async function rollbackArticleVersion(pid, revId, articleFile, targetVerNum) {
     loadArticleVersions(pid, articleFile);
   } catch (e) {
     alert('退回版本失败：' + (e.message || e));
+  }
+}
+
+// ── 超 30 天自动打入冷宫（手动触发）──
+async function _sweepStaleToColdPalace() {
+  try {
+    var resp = await fetch('/api/archive-stale', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ days: 30 })
+    });
+    var d = await resp.json();
+    if (!d.ok) throw new Error(d.error || '清理失败');
+    var n = d.archived_projects || 0;
+    __toast(n > 0 ? ('❄️ 已将 ' + n + ' 条超 30 天未完成选题/稿件打入冷宫') : '✨ 当前没有超 30 天的积压项（系统每 6 小时也会自动清理）', 'success');
+    loadAIAnalysis();
+  } catch (e) {
+    alert('清理失败：' + (e.message || e));
+  }
+}
+
+// ── 📣 分发推荐语工坊（朋友圈 / 技术老板群 / 置顶互动 / 短帖切片）──
+function _renderPromoCopyStudio(proj, pid) {
+  var articleFile = (proj && proj.article_file) ? String(proj.article_file) : '';
+  return (
+    '<div id="promo-copy-studio" style="margin-top:12px;border:1px solid #ddd6fe;border-radius:10px;background:linear-gradient(180deg,#ffffff,#faf5ff);padding:16px">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
+        '<div><div style="font-size:13px;font-weight:700;color:#4c1d95">📣 分发推荐语工坊（朋友圈 / 老板群 / 置顶互动）</div>' +
+        '<div style="font-size:11px;color:#6b7280;margin-top:2px">无营销号味，基于本文核心观点自动生成可直接复制的体面推荐语</div></div>' +
+        '<div style="display:flex;gap:6px">' +
+          '<button type="button" id="btn-gen-promo" class="btn btn-primary" style="font-size:11.5px;padding:6px 12px;background:#7c3aed" onclick="generatePromoCopy(' + (pid || 'null') + ',\'' + escapeJs(articleFile) + '\',false)">✨ 生成推荐语</button>' +
+          '<button type="button" id="btn-regen-promo" class="btn" style="display:none;font-size:11px;padding:5px 9px" onclick="generatePromoCopy(' + (pid || 'null') + ',\'' + escapeJs(articleFile) + '\',true)">🔄 换一批</button>' +
+        '</div>' +
+      '</div>' +
+      '<div id="promo-copy-body" style="margin-top:10px;font-size:12px;color:#64748b">点击右上角「✨ 生成推荐语」，10 秒出齐朋友圈、技术/老板群、评论区置顶提问与即刻/小红书切片。</div>' +
+    '</div>'
+  );
+}
+
+function _copyPromoText(btnEl, text) {
+  navigator.clipboard.writeText(text).then(function() {
+    var orig = btnEl.textContent;
+    btnEl.textContent = '✅ 已复制';
+    setTimeout(function() { btnEl.textContent = orig; }, 1600);
+    __toast('✅ 已复制推荐语，直接去粘贴即可', 'success');
+  }).catch(function() {
+    alert('复制失败，请手动选中复制');
+  });
+}
+
+async function generatePromoCopy(pid, articleFile, force) {
+  var btn = document.getElementById('btn-gen-promo');
+  var regen = document.getElementById('btn-regen-promo');
+  var box = document.getElementById('promo-copy-body');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在起草推荐语…'; }
+  if (box) box.innerHTML = '<div style="padding:12px;color:#6d28d9">⏳ 正在按《蔚满漫行记》克制实战风格提炼各渠道推荐语…</div>';
+  try {
+    var resp = await fetch('/api/generate-promo-copy', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ project_id: pid, article_file: articleFile, force: !!force })
+    });
+    var d = await resp.json();
+    if (!d.ok) throw new Error(d.error || '生成失败');
+    var cards = [];
+    function _mkCard(tag, label, text) {
+      if (!text) return '';
+      var safeAttr = escapeJs(text);
+      return '<div style="border:1px solid #e9d5ff;border-radius:8px;background:white;padding:10px 12px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px">' +
+          '<span style="font-size:11px;font-weight:700;color:#6d28d9">' + escapeHtml(tag) + ' · ' + escapeHtml(label) + '</span>' +
+          '<button type="button" class="btn" style="font-size:11px;padding:2px 8px" onclick="_copyPromoText(this,\'' + safeAttr + '\')">📋 复制</button>' +
+        '</div>' +
+        '<div style="font-size:12.5px;line-height:1.65;color:#1e293b;white-space:pre-wrap">' + escapeHtml(text) + '</div>' +
+      '</div>';
+    }
+    (d.moments || []).forEach(function(m) { cards.push(_mkCard('🟢 朋友圈', m.label || '', m.text || '')); });
+    (d.boss_groups || []).forEach(function(g) { cards.push(_mkCard('💼 老板/技术群', g.label || '', g.text || '')); });
+    if (d.pinned_comment) cards.push(_mkCard('💬 评论区置顶引导', '拉高互动率', d.pinned_comment));
+    if (d.short_post) cards.push(_mkCard('⚡ 即刻 / 小红书切片', '公域引流', d.short_post));
+
+    if (box) {
+      box.innerHTML = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px">' + cards.join('') + '</div>';
+    }
+    if (btn) { btn.disabled = false; btn.textContent = '✨ 已生成'; }
+    if (regen) regen.style.display = 'inline-block';
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = '✨ 生成推荐语'; }
+    if (box) box.innerHTML = '<div style="color:#dc2626">❌ 生成失败：' + escapeHtml(e.message || String(e)) + '</div>';
   }
 }
 
