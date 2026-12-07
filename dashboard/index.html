@@ -9589,10 +9589,16 @@ function _renderFourLayerStoryboard(data) {
       h += '</div>';
     }
 
-    // 黄金人机共思输入框：每层直接塞一句你的经历或锋利观点
-    h += '<div style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;background:#fffbeb;border:1px dashed #fcd34d">' +
-      '<span style="font-size:11.5px;font-weight:700;color:#b45309;white-space:nowrap">💬 塞一句我的真话/经历</span>' +
-      '<input type="text" class="outline-layer-usernote" data-layer-idx="' + idx + '" value="' + escapeHtml(ly.user_note || '') + '" onblur="saveFourLayerOutlineSilent()" placeholder="可选：写一句你听过的真实案例、直白吐槽或判断，写稿时优先织入本节…" style="flex:1;min-width:160px;font-size:12.5px;color:#78350f;background:transparent;border:none;outline:none">' +
+    // 黄金人机共思输入框：明显白色多行输入框 + 点击整块聚焦 + 失焦自动保存提示
+    h += '<div onclick="var ta=this.querySelector(\'textarea\');if(ta&&document.activeElement!==ta)ta.focus();" style="margin-top:4px;padding:9px 11px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;cursor:text">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">' +
+        '<span style="font-size:11.5px;font-weight:700;color:#b45309">💬 塞一句我的真话 / 真实经历（写稿时优先融入本节）</span>' +
+        '<span class="outline-note-saved" data-layer-idx="' + idx + '" style="font-size:10.5px;color:#059669;font-weight:600;opacity:0;transition:opacity .2s">☁️ 已自动保存</span>' +
+      '</div>' +
+      '<textarea class="outline-layer-usernote" data-layer-idx="' + idx + '" rows="2" placeholder="点这里直接输入：比如你听过的真实案例、行业内幕、直白吐槽或判断，失焦自动保存…" ' +
+        'style="width:100%;box-sizing:border-box;font:inherit;font-size:12.5px;line-height:1.55;color:#1e293b;background:#ffffff;border:1px solid #f59e0b88;border-radius:6px;padding:7px 10px;resize:vertical;outline:none;transition:border-color .15s,box-shadow .15s" ' +
+        'onfocus="this.style.borderColor=\'#d97706\';this.style.boxShadow=\'0 0 0 3px rgba(245,158,11,0.18)\'" ' +
+        'onblur="this.style.borderColor=\'#f59e0b88\';this.style.boxShadow=\'none\';saveFourLayerOutlineSilent(' + idx + ')">' + escapeHtml(ly.user_note || '') + '</textarea>' +
     '</div>';
     h += '</div>';
   });
@@ -9687,7 +9693,7 @@ function collectCurrentFourLayerOutline() {
   return out;
 }
 
-function saveFourLayerOutlineSilent() {
+function saveFourLayerOutlineSilent(savedLayerIdx) {
   var out = collectCurrentFourLayerOutline();
   if (!out || !_currentAnalysisData) return;
   fetch('/api/save-outline', {
@@ -9698,6 +9704,14 @@ function saveFourLayerOutlineSilent() {
       analysis_file: _currentAnalysisData._file || '',
       four_layer_outline: out
     })
+  }).then(function(r) { return r.json(); }).then(function(d) {
+    if (d && d.ok && savedLayerIdx != null) {
+      var badge = document.querySelector('.outline-note-saved[data-layer-idx="' + savedLayerIdx + '"]');
+      if (badge) {
+        badge.style.opacity = '1';
+        setTimeout(function() { badge.style.opacity = '0'; }, 2200);
+      }
+    }
   }).catch(function() {});
 }
 
