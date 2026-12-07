@@ -12,7 +12,7 @@ import time
 import threading
 import uuid
 from datetime import datetime, timedelta
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
 # Content-engine root: env var (Docker) or local dev fallback
@@ -1039,7 +1039,8 @@ def _sweep_stale_to_cold_palace(days: int = None, force: bool = False) -> dict:
         conn.commit()
         conn.close()
         if archived_count > 0:
-            _analyses_cache.clear()
+            if "_analyses_cache" in globals():
+                _analyses_cache.clear()
             print(f"[ColdPalace] Auto-archived {archived_count} stale projects older than {ttl_days}d")
     except Exception as e:
         print(f"[ColdPalace] Sweep error: {e}")
@@ -6124,7 +6125,8 @@ def _recover_stuck_analyses():
 def main():
     _recover_stuck_analyses()
     threading.Thread(target=_schedule_topic_scan, daemon=True).start()
-    server = HTTPServer(("0.0.0.0", PORT), DashboardHandler)
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), DashboardHandler)
+    server.daemon_threads = True
     print(f"AI Radar Dashboard running at http://localhost:{PORT}")
     try:
         server.serve_forever()

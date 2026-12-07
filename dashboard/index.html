@@ -1955,12 +1955,19 @@ function classifyTitle(title) {
   return null;
 }
 
-async function fetchJSON(url) {
+async function fetchJSON(url, timeoutMs) {
+  var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  var timer = ctrl ? setTimeout(function() { ctrl.abort(); }, timeoutMs || 15000) : null;
   try {
-    const r = await fetch(url);
+    const r = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+    if (timer) clearTimeout(timer);
     if (!r.ok) { console.warn('[fetchJSON] HTTP ' + r.status + ' for ' + url); return []; }
-    return r.json();
-  } catch(e) { console.error('[fetchJSON] Failed: ' + url, e); return []; }
+    return await r.json();
+  } catch(e) {
+    if (timer) clearTimeout(timer);
+    console.error('[fetchJSON] Failed: ' + url, e);
+    return [];
+  }
 }
 
 async function loadAll() {
@@ -1978,10 +1985,15 @@ async function loadAll() {
   renderStats(stats);
   renderSourceNav(stats);
   const s = typeof stats === 'object' && stats.date ? stats : { date: new Date().toISOString().slice(0,10), news_total: 0, rss_total: 0 };
-  document.getElementById('page-meta').textContent =
-    s.date + ' \u00b7 热榜 ' + s.news_total + ' 条 \u00b7 RSS ' + s.rss_total + ' 条 \u00b7 每30分钟更新';
-  document.getElementById('total-badge').textContent = s.news_total + s.rss_total;
-  document.getElementById('ai-badge').textContent = aiFiltered.length;
+  const metaEl = document.getElementById('page-meta');
+  if (metaEl) {
+    metaEl.textContent =
+      s.date + ' \u00b7 热榜 ' + s.news_total + ' 条 \u00b7 RSS ' + s.rss_total + ' 条 \u00b7 每30分钟更新';
+  }
+  const tbEl = document.getElementById('total-badge');
+  if (tbEl) tbEl.textContent = s.news_total + s.rss_total;
+  const abEl = document.getElementById('ai-badge');
+  if (abEl) abEl.textContent = aiFiltered.length;
   // 严禁在用户正在阅读/编辑文章或查看框架提案时后台强刷 DOM 冲掉编辑内容！
   if (window._visualEditMode || window._mdEditMode || currentView === 'analysis' || currentView === 'frameworks') {
     return;
@@ -1994,9 +2006,11 @@ async function loadAll() {
 
 function renderStats(s) {
   if (!s || typeof s !== 'object') return;
+  const sr = document.getElementById('stats-row');
+  if (!sr) return;
   const platforms = s.platforms ? Object.keys(s.platforms).length : 0;
   const feeds = s.feeds ? Object.keys(s.feeds).length : 0;
-  document.getElementById('stats-row').innerHTML =
+  sr.innerHTML =
     '<div class="stat-card">' +
     '  <div class="label">热榜新闻</div>' +
     '  <div class="value">' + (s.news_total || 0) + '</div>' +
@@ -5615,6 +5629,8 @@ function renderMarkdown(md) {
 
 function renderContent() {
   if (currentView === 'overview') {
+    var ptEl = document.getElementById('page-title');
+    if (ptEl) ptEl.textContent = '今日概览';
     document.getElementById('ai-panel-container').innerHTML = '';
     renderOverview();
     return;
@@ -7033,10 +7049,14 @@ async function renderOverview() {
 
   try {
     var today = new Date().toISOString().slice(0,10);
+    // 复用 loadAll() 已拉取好的今日全量资讯，避免重复下载 ~460KB 拖慢首屏
+    var hasLoadedNews = Array.isArray(allNews) && allNews.length > 0;
+    var hasLoadedRss = Array.isArray(allRss) && allRss.length > 0;
+    var hasLoadedAi = Array.isArray(aiFiltered) && aiFiltered.length > 0;
     var [newsData, rssData, aiData, recs, projects, topicEvents, topicHits] = await Promise.all([
-      fetchJSON('/api/news?date=' + today),
-      fetchJSON('/api/rss?date=' + today),
-      fetchJSON('/api/ai-filtered?date=' + today),
+      hasLoadedNews ? Promise.resolve(allNews) : fetchJSON('/api/news?date=' + today),
+      hasLoadedRss ? Promise.resolve(allRss) : fetchJSON('/api/rss?date=' + today),
+      hasLoadedAi ? Promise.resolve(aiFiltered) : fetchJSON('/api/ai-filtered?date=' + today),
       fetchJSON('/api/recommendations'),
       fetchJSON('/api/projects'),
       fetchJSON('/api/topic-events'),
