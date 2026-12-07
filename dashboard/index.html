@@ -3790,7 +3790,7 @@ function _renderRunningJob(rj) {
     '</div>' +
     '<div style="background:#e5e7eb;border-radius:6px;height:6px;margin-bottom:10px;overflow:hidden">' +
     '<div style="background:linear-gradient(90deg,#3b82f6,#06b6d4);height:100%;border-radius:6px;width:' + pct + '%;transition:width 0.5s"></div></div>' +
-    '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">';
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px">';
   var mn2 = Object.keys(models);
   for (var i = 0; i < mn2.length; i++) {
     var m = mn2[i], ms = models[m];
@@ -3822,6 +3822,7 @@ async function _loadPipelineTabContent(item) {
         merged_insights: []
       };
     }
+    data._file = item.file || '';
     data._project_id = item.project_id;
     data._stage = item.stage;
     renderAnalysisDetail(container, data);
@@ -3955,21 +3956,34 @@ function renderAnalysisDetail(container, data) {
   // 每话题独立的生产线进度条
   html += _renderTopicStageBar(stg);
 
-  // 📰 原始素材来源（evidence_pack）— 始终展示，核心业务信息
+  // ── 🧭 核心审定区：四层骨架审定台（取代旧的 22 张平铺卡片墙，仅 1 屏即可理清逻辑、塞入个人真话并拍板开写）──
+  var isPostOutlineStage = ['writing', 'review', 'human_review', 'ready', 'published'].indexOf(stg) >= 0;
+  if (!isPostOutlineStage) {
+    html += '<div id="four-layer-storyboard-host">' + _renderFourLayerStoryboard(data) + '</div>';
+  }
+
+  // ── 原始素材 + 多模型全部散卡片默认折叠进底部抽屉，平时不打扰视线，随时可点开溯源 ──
   var ep = data.evidence_pack || {};
   var directSrc = ep.direct_sources || [];
   var industrySrc = ep.industry_sources || [];
   var srcCounts = ep.source_counts || {};
+  var _rawTotalIns = data.total_insights || 0;
+  var _rawTotalSrc = srcCounts.total || (directSrc.length + industrySrc.length);
+  html += '<details id="raw-model-cards-drawer" style="margin:14px 0 16px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;padding:10px 14px">' +
+    '<summary style="cursor:pointer;font-size:12.5px;font-weight:700;color:#475569;list-style:none;display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+    '<span>🔍 展开查看多模型原始卡片明细与一手素材 <span style="font-weight:400;color:#64748b">（共 ' + _rawTotalIns + ' 条原始洞察 · ' + _rawTotalSrc + ' 条素材，默认收起）</span></span>' +
+    '<span style="font-size:11px;color:#3b82f6;font-weight:600">点击展开 / 收起 ▾</span>' +
+    '</summary><div style="margin-top:12px">';
+
   if (directSrc.length > 0 || industrySrc.length > 0) {
-    html += '<details open style="margin-bottom:12px"><summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--text-secondary);padding:4px 0">📰 原始素材来源 <span style="font-weight:400;color:var(--text-muted)">— 直接 ' + (srcCounts.direct || 0) + ' · 行业 ' + (srcCounts.industry || 0) + ' · 热搜 ' + (srcCounts.trending || 0) + ' · 共 ' + (srcCounts.total || 0) + ' 条</span></summary>';
-    html += '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;max-height:80px;overflow-y:auto">';
+    html += '<details style="margin-bottom:12px"><summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--text-secondary);padding:4px 0">📰 原始素材来源 <span style="font-weight:400;color:var(--text-muted)">— 直接 ' + (srcCounts.direct || 0) + ' · 行业 ' + (srcCounts.industry || 0) + ' · 热搜 ' + (srcCounts.trending || 0) + ' · 共 ' + (srcCounts.total || 0) + ' 条</span></summary>';
+    html += '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;max-height:110px;overflow-y:auto">';
     var allSrc = directSrc.concat(industrySrc.slice(0, 15));
     for (var ski = 0; ski < allSrc.length; ski++) {
       var sk = allSrc[ski];
       var skTitle = (sk.title || '').substring(0, 40);
       var skPlatform = sk.platform || '';
       var skUrl = sk.url || sk.link || '';
-      var skType = sk.source_type || '';
       var skBg = ski < directSrc.length ? '#fef3c7' : '#f0f9ff';
       var skBorder = ski < directSrc.length ? '#fde68a' : '#bae6fd';
       var skIcon = ski < directSrc.length ? '⭐' : '📄';
@@ -4082,6 +4096,7 @@ function renderAnalysisDetail(container, data) {
     }
     html += '</div>';
   }
+  html += '</div></details>'; // 结束 raw-model-cards-drawer
 
   // 🧬 核心观点溯源面板（文章阶段展示：本文背后的多模型观点池 + 来源 + 原创度）
   if (['writing','review','human_review','ready','published'].indexOf(stg) >= 0) {
@@ -4120,7 +4135,8 @@ function renderAnalysisDetail(container, data) {
 
   html += '<button class="btn" style="font-size:13px;background:#fef3c7;color:#92400e" onclick="reRunAnalysis(\'' + escapeHtml(data.topic || '') + '\')">🔄 重新分析（获取最新数据+链接）</button>';
   if (stg === 'insights' || stg === 'analysis') {
-    html += '<button class="btn btn-primary" onclick="startArticleFromSelected()" style="font-size:13px">✍️ 基于选中洞察写文章</button>';
+    var hasFourLayer = _currentAnalysisData && _currentAnalysisData.four_layer_outline && (_currentAnalysisData.four_layer_outline.layers || []).length > 0;
+    html += '<button class="btn btn-primary" onclick="' + (hasFourLayer ? 'startArticleFromFourLayerOutline()' : 'startArticleFromSelected()') + '" style="font-size:13px">' + (hasFourLayer ? '✍️ 按这版 4 层骨架成稿' : '✍️ 基于选中洞察写文章') + '</button>';
   }
   if (stg === 'review' || stg === 'writing') {
     html += '<button class="btn" onclick="loadAIAnalysis()" style="font-size:13px">🔄 刷新查看进度</button>';
@@ -4511,34 +4527,26 @@ async function _loadStageContentForProject(container, pid, stage) {
     }
 
     if (stage === 'insights') {
-      var _selN = Object.keys(_selectedInsights || {}).length;
-      var _pointN = _customPoints.length;
-      var _totalInputs = _selN + _pointN;
-      var _countParts = [];
-      if (_selN) _countParts.push(_selN + ' 个模型观点');
-      if (_pointN) _countParts.push(_pointN + ' 个我的观点');
-      stageHtml += '<div style="padding:16px;background:linear-gradient(135deg,#ecfdf5,#d1fae5);border-radius:10px;border:1px solid #6ee7b7;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">' +
-        '<div>' +
-        '<div style="font-size:14px;font-weight:700;color:#065f46;margin-bottom:4px">💡 选观点阶段</div>' +
-        '<div style="font-size:12px;color:#064e3b">勾选模型观点，也可以添加你的判断；两类观点会一起进入写稿。</div>' +
-        '</div>' +
-        '<button id="insights-write-btn" onclick="startArticleFromSelected()" style="padding:10px 20px;border-radius:8px;font-weight:700;font-size:13px;cursor:pointer;white-space:nowrap;border:none;' +
-        (_totalInputs > 0 ?
-          'background:linear-gradient(135deg,#10b981,#059669);color:white;box-shadow:0 3px 12px rgba(16,185,129,0.4);animation:pulse-write 1.5s ease-in-out infinite' :
-          'background:#e2e8f0;color:#94a3b8;cursor:not-allowed') +
-        '">' + (_totalInputs > 0 ? '✍️ 写文章（' + _countParts.join(' + ') + '）' : '✍️ 先选观点或添加我的观点') + '</button>' +
-        '</div>' +
-        '<div style="margin-top:10px;padding:12px 14px;background:#f8fffc;border:1px solid #a7f3d0;border-radius:8px">' +
-          '<div style="font-size:12px;font-weight:700;color:#065f46;margin-bottom:8px">🧠 添加我的观点</div>' +
-          '<div style="display:flex;gap:8px;align-items:stretch">' +
-            '<textarea id="custom-point-input" maxlength="500" rows="2" placeholder="输入你的判断、反驳、亲身经验或文章必须表达的观点。Ctrl/Cmd + Enter 添加。" ' +
-              'onkeydown="if((event.ctrlKey||event.metaKey)&&event.key===\'Enter\'){event.preventDefault();addCustomPoint();}" ' +
-              'style="flex:1;min-width:0;padding:8px 10px;border:1px solid #a7f3d0;border-radius:7px;font:inherit;font-size:12px;line-height:1.5;resize:vertical;outline:none"></textarea>' +
-            '<button type="button" onclick="addCustomPoint()" style="flex-shrink:0;padding:0 14px;border:none;border-radius:7px;background:#10b981;color:white;font-weight:700;cursor:pointer">＋ 添加</button>' +
+      var _hasOutlineHere = _currentAnalysisData && _currentAnalysisData.four_layer_outline && (_currentAnalysisData.four_layer_outline.layers || []).length > 0;
+      if (!_hasOutlineHere) {
+        var _selN = Object.keys(_selectedInsights || {}).length;
+        var _pointN = _customPoints.length;
+        var _totalInputs = _selN + _pointN;
+        var _countParts = [];
+        if (_selN) _countParts.push(_selN + ' 个模型观点');
+        if (_pointN) _countParts.push(_pointN + ' 个我的观点');
+        stageHtml += '<div style="padding:14px 16px;background:linear-gradient(135deg,#ecfdf5,#d1fae5);border-radius:10px;border:1px solid #6ee7b7;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">' +
+          '<div>' +
+          '<div style="font-size:13.5px;font-weight:700;color:#065f46;margin-bottom:3px">💡 选观点阶段</div>' +
+          '<div style="font-size:12px;color:#064e3b">推荐先点上方「✨ 一键提纯为 4 层骨架」，或展开底部抽屉手选模型卡片开写。</div>' +
           '</div>' +
-          '<div id="custom-point-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">' + _customPointChipsHtml() + '</div>' +
-          '<div style="font-size:10px;color:var(--text-muted);margin-top:6px">最多 20 条，每条 500 字；添加后可以逐条删除。</div>' +
-        '</div>';
+          '<button id="insights-write-btn" onclick="startArticleFromSelected()" style="padding:9px 18px;border-radius:8px;font-weight:700;font-size:13px;cursor:pointer;white-space:nowrap;border:none;' +
+          (_totalInputs > 0 ?
+            'background:linear-gradient(135deg,#10b981,#059669);color:white;box-shadow:0 3px 12px rgba(16,185,129,0.4)' :
+            'background:#e2e8f0;color:#94a3b8;cursor:not-allowed') +
+          '">' + (_totalInputs > 0 ? '✍️ 写文章（' + _countParts.join(' + ') + '）' : '✍️ 先生成骨架或勾选观点') + '</button>' +
+          '</div>';
+      }
     }
 
     if (stage === 'writing' && !proj.article_file) {
@@ -9474,6 +9482,326 @@ async function rollbackArticleVersion(pid, revId, articleFile, targetVerNum) {
   } catch (e) {
     alert('退回版本失败：' + (e.message || e));
   }
+}
+
+// ── 🧭 四层骨架审定台（Chief-Editor Storyboard）──
+function _renderFourLayerStoryboard(data) {
+  var outline = (data && data.four_layer_outline && Array.isArray(data.four_layer_outline.layers) && data.four_layer_outline.layers.length > 0)
+    ? data.four_layer_outline
+    : null;
+  var totalIns = (data && data.total_insights) || 0;
+  var af = (data && data._file) || '';
+  var pid = (data && data._project_id) || null;
+
+  if (!outline) {
+    return (
+      '<div style="margin:12px 0 16px;padding:18px 20px;border-radius:12px;background:linear-gradient(135deg,#eef2ff 0%,#f8fafc 100%);border:1.5px solid #c7d2fe;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px">' +
+        '<div>' +
+          '<div style="font-size:15px;font-weight:800;color:#1e1b4b;margin-bottom:4px">🧭 4 层骨架审定台（待提纯）</div>' +
+          '<div style="font-size:12.5px;color:#475569;line-height:1.55">后台已收集 <strong>' + totalIns + '</strong> 条多模型原始卡片。点右侧按钮，让总编模型（Opus）先替你去重、排因果、提炼反方挑刺，变成一屏看懂的 <strong>L1→L4 故事板</strong>。</div>' +
+        '</div>' +
+        '<button type="button" id="btn-synth-outline" class="btn btn-primary" style="padding:10px 18px;font-size:13px;font-weight:700;background:linear-gradient(135deg,#4f46e5,#2563eb);border:none;border-radius:9px;box-shadow:0 4px 14px rgba(37,99,235,0.28)" onclick="triggerSynthesizeOutline(\'' + escapeJs(af) + '\',' + (pid || 'null') + ',\'\')">✨ 一键提纯为 4 层骨架</button>' +
+      '</div>'
+    );
+  }
+
+  var layerColors = {
+    L1: { border: '#2563eb', bg: '#eff6ff', badge: '#1d4ed8' },
+    L2: { border: '#7c3aed', bg: '#f5f3ff', badge: '#6d28d9' },
+    L3: { border: '#d97706', bg: '#fffbeb', badge: '#b45309' },
+    L4: { border: '#059669', bg: '#ecfdf5', badge: '#047857' }
+  };
+
+  var titles = outline.title_candidates || [];
+  var chosenTitle = outline.chosen_title || titles[0] || (data.topic || '');
+
+  var h = '';
+  // 顶部总编拍板条
+  h += '<div style="margin:10px 0 14px;border:1.5px solid #c7d2fe;border-radius:12px;background:white;overflow:hidden;box-shadow:0 4px 18px rgba(30,41,59,0.06)">';
+  h += '<div style="padding:13px 18px;background:linear-gradient(135deg,#1e293b 0%,#312e81 100%);color:white;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">' +
+    '<div>' +
+      '<div style="font-size:15px;font-weight:800;letter-spacing:0.2px">🧭 4 层骨架审定台 <span style="font-size:11px;font-weight:500;opacity:0.82;margin-left:6px">总编已替你去重 ' + totalIns + ' 条原始卡片 · 1 分钟拍板</span></div>' +
+      (outline.angle_note ? '<div style="font-size:11.5px;opacity:0.86;margin-top:3px">切入视角：' + escapeHtml(outline.angle_note) + '</div>' : '') +
+    '</div>' +
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+      '<button type="button" id="btn-resynth-toggle" class="btn" style="font-size:11.5px;padding:6px 11px;background:rgba(255,255,255,0.14);color:#fff;border:1px solid rgba(255,255,255,0.28)" onclick="toggleResynthAngleBox()">🔄 换个视角重构</button>' +
+      '<button type="button" class="btn btn-primary" style="font-size:13px;padding:8px 18px;font-weight:800;background:linear-gradient(135deg,#10b981,#059669);border:none;box-shadow:0 3px 12px rgba(16,185,129,0.4)" onclick="startArticleFromFourLayerOutline()">✍️ 按这版 4 层骨架成稿</button>' +
+    '</div>' +
+  '</div>';
+
+  // 可展开的「换个切入视角重构」条
+  h += '<div id="resynth-angle-box" style="display:none;padding:12px 18px;background:#eef2ff;border-bottom:1px solid #c7d2fe">' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<input id="resynth-angle-input" type="text" placeholder="输入你想换的切入角度（例：从中国算力租赁老板的真实回本账切入；留空则自动换一套全新角度）" style="flex:1;min-width:240px;font-size:12.5px;padding:7px 11px;border:1px solid #a5b4fc;border-radius:7px;background:white">' +
+      '<button type="button" id="btn-synth-outline" class="btn btn-primary" style="font-size:12px;padding:7px 14px;background:#4f46e5" onclick="triggerSynthesizeOutline(\'' + escapeJs(af) + '\',' + (pid || 'null') + ',(document.getElementById(\'resynth-angle-input\')||{}).value||\'\')">🚀 立即重构 4 层骨架</button>' +
+    '</div>' +
+    '<div id="resynth-status" style="display:none;margin-top:6px;font-size:11.5px;color:#4338ca"></div>' +
+  '</div>';
+
+  // 备选标题 + 中心论点
+  h += '<div style="padding:14px 18px;background:#f8fafc;border-bottom:1px solid #e2e8f0">';
+  if (titles.length > 0) {
+    h += '<div style="font-size:11.5px;font-weight:700;color:#475569;margin-bottom:6px">🏷️ 备选主标题（点选切换，下方可直接微调）</div>';
+    h += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">';
+    titles.forEach(function(t, idx) {
+      var active = t === chosenTitle;
+      h += '<button type="button" class="outline-title-pill" onclick="selectOutlineTitle(this,\'' + escapeJs(t) + '\')" style="text-align:left;font-size:12px;padding:5px 10px;border-radius:7px;cursor:pointer;border:1px solid ' + (active ? '#4f46e5' : '#cbd5e1') + ';background:' + (active ? '#eef2ff' : 'white') + ';color:' + (active ? '#3730a3' : '#334155') + ';font-weight:' + (active ? '700' : '500') + '">' + (idx + 1) + '. ' + escapeHtml(t) + '</button>';
+    });
+    h += '</div>';
+  }
+  h += '<div style="display:flex;flex-direction:column;gap:8px">' +
+    '<input id="outline-chosen-title" type="text" value="' + escapeHtml(chosenTitle) + '" onblur="saveFourLayerOutlineSilent()" placeholder="本文主标题" style="width:100%;font-size:14.5px;font-weight:800;color:#0f172a;padding:7px 11px;border:1px solid #cbd5e1;border-radius:7px;background:white;box-sizing:border-box">' +
+    '<div style="display:flex;align-items:flex-start;gap:8px">' +
+      '<span style="font-size:11.5px;font-weight:700;color:#4f46e5;padding-top:7px;white-space:nowrap">🎯 中心论点</span>' +
+      '<textarea id="outline-core-thesis" rows="2" onblur="saveFourLayerOutlineSilent()" style="flex:1;font:inherit;font-size:13px;line-height:1.55;color:#1e293b;padding:6px 10px;border:1px solid #cbd5e1;border-radius:7px;background:white;resize:vertical">' + escapeHtml(outline.core_thesis || '') + '</textarea>' +
+    '</div>' +
+  '</div></div>';
+
+  // L1 -> L4 四层递进卡片
+  h += '<div style="padding:14px 18px;display:flex;flex-direction:column;gap:12px">';
+  (outline.layers || []).forEach(function(ly, idx) {
+    var code = ly.code || ('L' + (idx + 1));
+    var c = layerColors[code] || layerColors.L1;
+    var enabled = ly.enabled !== false;
+    var evs = ly.evidence || [];
+    h += '<div class="outline-layer-card" data-layer-idx="' + idx + '" style="border:1px solid #e2e8f0;border-left:4px solid ' + c.border + ';border-radius:10px;padding:12px 14px;background:' + (enabled ? '#ffffff' : '#f8fafc') + ';opacity:' + (enabled ? '1' : '0.52') + ';transition:opacity .15s">';
+    h += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:7px">' +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+        '<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;font-weight:800;color:' + c.badge + ';background:' + c.bg + ';padding:2px 9px;border-radius:999px">' +
+          '<input type="checkbox" class="outline-layer-enable" data-layer-idx="' + idx + '" ' + (enabled ? 'checked' : '') + ' onchange="onOutlineLayerToggle(' + idx + ',this.checked)" style="cursor:pointer">' +
+          escapeHtml(code + ' · ' + (ly.name || '')) +
+        '</label>' +
+        (ly.framework_tag ? '<span style="font-size:11px;padding:2px 8px;border-radius:6px;background:#f1f5f9;color:#475569;font-weight:600">🧩 ' + escapeHtml(ly.framework_tag) + '</span>' : '') +
+      '</div>' +
+    '</div>';
+
+    h += '<input type="text" class="outline-layer-headline" data-layer-idx="' + idx + '" value="' + escapeHtml(ly.headline || '') + '" style="width:100%;font-size:14.5px;font-weight:700;color:#0f172a;padding:5px 8px;border:1px solid transparent;border-radius:6px;background:#f8fafc;box-sizing:border-box;margin-bottom:6px" onfocus="this.style.borderColor=\'' + c.border + '\';this.style.background=\'#fff\'" onblur="this.style.borderColor=\'transparent\';this.style.background=\'#f8fafc\';saveFourLayerOutlineSilent()">';
+
+    if (ly.summary) {
+      h += '<div style="font-size:13px;line-height:1.68;color:#334155;margin-bottom:8px;padding:0 4px">' + escapeHtml(ly.summary) + '</div>';
+    }
+
+    if (evs.length > 0) {
+      h += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px;padding:0 4px">';
+      evs.forEach(function(ev) {
+        h += '<span style="font-size:11.5px;line-height:1.45;padding:3px 9px;border-radius:6px;background:#f1f5f9;border:1px solid #e2e8f0;color:#475569">📌 ' + escapeHtml(ev) + '</span>';
+      });
+      h += '</div>';
+    }
+
+    // 黄金人机共思输入框：每层直接塞一句你的经历或锋利观点
+    h += '<div style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;background:#fffbeb;border:1px dashed #fcd34d">' +
+      '<span style="font-size:11.5px;font-weight:700;color:#b45309;white-space:nowrap">💬 塞一句我的真话/经历</span>' +
+      '<input type="text" class="outline-layer-usernote" data-layer-idx="' + idx + '" value="' + escapeHtml(ly.user_note || '') + '" onblur="saveFourLayerOutlineSilent()" placeholder="可选：写一句你听过的真实案例、直白吐槽或判断，写稿时优先织入本节…" style="flex:1;min-width:160px;font-size:12.5px;color:#78350f;background:transparent;border:none;outline:none">' +
+    '</div>';
+    h += '</div>';
+  });
+  h += '</div>';
+
+  // ⚡ 反方挑刺与交锋（2-3 条）
+  var debates = outline.debates || [];
+  if (debates.length > 0) {
+    h += '<div style="margin:0 18px 14px;padding:12px 14px;border-radius:10px;background:#fff7ed;border:1px solid #fed7aa">' +
+      '<div style="font-size:12.5px;font-weight:800;color:#9a3412;margin-bottom:8px">⚡ 模型交锋：最值得正面回应的 ' + debates.length + ' 处反方挑刺（勾选即写入文章防线）</div>' +
+      '<div style="display:flex;flex-direction:column;gap:8px">';
+    debates.forEach(function(db, didx) {
+      var checked = db.enabled !== false;
+      var srcs = (db.source_models || []).length ? (' <span style="font-size:10.5px;color:#c2410c;font-weight:600">[' + escapeHtml(db.source_models.join(' / ')) + ']</span>') : '';
+      h += '<label style="display:flex;gap:8px;align-items:flex-start;padding:8px 10px;background:white;border-radius:8px;border:1px solid #ffedd5;cursor:pointer">' +
+        '<input type="checkbox" class="outline-debate-enable" data-debate-idx="' + didx + '" ' + (checked ? 'checked' : '') + ' onchange="saveFourLayerOutlineSilent()" style="margin-top:3px;cursor:pointer">' +
+        '<div style="flex:1;font-size:12.5px;line-height:1.55">' +
+          '<div style="font-weight:700;color:#7c2d12">质疑：' + escapeHtml(db.challenge || '') + srcs + '</div>' +
+          (db.rebuttal ? '<div style="color:#475569;margin-top:2px">回击思路：' + escapeHtml(db.rebuttal) + '</div>' : '') +
+        '</div></label>';
+    });
+    h += '</div></div>';
+  }
+
+  // 底部行动栏
+  h += '<div style="padding:12px 18px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">' +
+    '<span style="font-size:11.5px;color:#64748b">✅ 骨架由 ' + escapeHtml(outline.synthesized_by || 'Opus') + ' 提纯（' + escapeHtml(outline.synthesized_at || '') + '）· 所有改动失焦自动保存</span>' +
+    '<button type="button" class="btn btn-primary" style="font-size:13.5px;padding:9px 22px;font-weight:800;background:linear-gradient(135deg,#10b981,#059669);border:none;border-radius:9px;box-shadow:0 3px 12px rgba(16,185,129,0.35)" onclick="startArticleFromFourLayerOutline()">✍️ 按这版 4 层骨架成稿</button>' +
+  '</div>';
+
+  h += '</div>';
+  return h;
+}
+
+function toggleResynthAngleBox() {
+  var box = document.getElementById('resynth-angle-box');
+  if (!box) return;
+  box.style.display = box.style.display === 'none' ? 'block' : 'none';
+  if (box.style.display === 'block') {
+    var inp = document.getElementById('resynth-angle-input');
+    if (inp) inp.focus();
+  }
+}
+
+function selectOutlineTitle(btnEl, titleText) {
+  var inp = document.getElementById('outline-chosen-title');
+  if (inp) inp.value = titleText;
+  document.querySelectorAll('.outline-title-pill').forEach(function(p) {
+    p.style.borderColor = '#cbd5e1';
+    p.style.background = 'white';
+    p.style.color = '#334155';
+    p.style.fontWeight = '500';
+  });
+  if (btnEl) {
+    btnEl.style.borderColor = '#4f46e5';
+    btnEl.style.background = '#eef2ff';
+    btnEl.style.color = '#3730a3';
+    btnEl.style.fontWeight = '700';
+  }
+  saveFourLayerOutlineSilent();
+}
+
+function onOutlineLayerToggle(idx, checked) {
+  var card = document.querySelector('.outline-layer-card[data-layer-idx="' + idx + '"]');
+  if (card) {
+    card.style.opacity = checked ? '1' : '0.52';
+    card.style.background = checked ? '#ffffff' : '#f8fafc';
+  }
+  saveFourLayerOutlineSilent();
+}
+
+function collectCurrentFourLayerOutline() {
+  if (!_currentAnalysisData || !_currentAnalysisData.four_layer_outline) return null;
+  var out = JSON.parse(JSON.stringify(_currentAnalysisData.four_layer_outline));
+  var titleInp = document.getElementById('outline-chosen-title');
+  var thesisInp = document.getElementById('outline-core-thesis');
+  if (titleInp) out.chosen_title = titleInp.value.trim();
+  if (thesisInp) out.core_thesis = thesisInp.value.trim();
+  (out.layers || []).forEach(function(ly, idx) {
+    var en = document.querySelector('.outline-layer-enable[data-layer-idx="' + idx + '"]');
+    var hl = document.querySelector('.outline-layer-headline[data-layer-idx="' + idx + '"]');
+    var un = document.querySelector('.outline-layer-usernote[data-layer-idx="' + idx + '"]');
+    if (en) ly.enabled = !!en.checked;
+    if (hl) ly.headline = hl.value.trim();
+    if (un) ly.user_note = un.value.trim();
+  });
+  (out.debates || []).forEach(function(db, idx) {
+    var den = document.querySelector('.outline-debate-enable[data-debate-idx="' + idx + '"]');
+    if (den) db.enabled = !!den.checked;
+  });
+  _currentAnalysisData.four_layer_outline = out;
+  return out;
+}
+
+function saveFourLayerOutlineSilent() {
+  var out = collectCurrentFourLayerOutline();
+  if (!out || !_currentAnalysisData) return;
+  fetch('/api/save-outline', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      project_id: _currentAnalysisData._project_id || null,
+      analysis_file: _currentAnalysisData._file || '',
+      four_layer_outline: out
+    })
+  }).catch(function() {});
+}
+
+async function triggerSynthesizeOutline(analysisFile, pid, angleHint) {
+  var btn = document.getElementById('btn-synth-outline');
+  var st = document.getElementById('resynth-status');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在由 Opus 提纯 4 层骨架（约 15 秒）…'; }
+  if (st) { st.style.display = 'block'; st.textContent = '⏳ 总编正在去重所有多模型卡片并重构 L1→L4 论证骨架…'; }
+  try {
+    var resp = await fetch('/api/synthesize-outline', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ analysis_file: analysisFile, project_id: pid, angle_hint: angleHint || '' })
+    });
+    var d = await resp.json();
+    if (!d.job_id) throw new Error(d.error || '启动骨架提纯失败');
+    var poll = setInterval(async function() {
+      try {
+        var jr = await fetch('/api/job?id=' + encodeURIComponent(d.job_id));
+        var jd = await jr.json();
+        if (jd.status === 'done' && jd.result) {
+          clearInterval(poll);
+          if (_currentAnalysisData) _currentAnalysisData.four_layer_outline = jd.result;
+          var host = document.getElementById('four-layer-storyboard-host');
+          if (host) host.innerHTML = _renderFourLayerStoryboard(_currentAnalysisData);
+          __toast('✅ 4 层骨架审定台已生成，1 分钟拍板即可开写！', 'success');
+        } else if (jd.status === 'error') {
+          clearInterval(poll);
+          if (btn) { btn.disabled = false; btn.textContent = '✨ 一键提纯为 4 层骨架'; }
+          if (st) st.textContent = '❌ 生成失败：' + (jd.error || '未知错误');
+          alert('骨架提纯失败：' + (jd.error || '未知错误'));
+        }
+      } catch (pe) {}
+    }, 1800);
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = '✨ 一键提纯为 4 层骨架'; }
+    alert('请求失败：' + (e.message || e));
+  }
+}
+
+function startArticleFromFourLayerOutline() {
+  if (!_currentAnalysisData) return;
+  var out = collectCurrentFourLayerOutline();
+  if (!out || !(out.layers || []).length) {
+    startArticleFromSelected();
+    return;
+  }
+  var activeLayers = (out.layers || []).filter(function(l) { return l.enabled !== false; });
+  if (activeLayers.length === 0) {
+    alert('请至少保留 1 层骨架再开写');
+    return;
+  }
+  var userNoteCount = activeLayers.filter(function(l) { return (l.user_note || '').trim().length > 0; }).length;
+  var activeDebates = (out.debates || []).filter(function(d) { return d.enabled !== false; });
+  var title = out.chosen_title || _currentAnalysisData.topic || '';
+
+  var msg = '确认按这版「4 层骨架」开始生成深度长文？\n\n' +
+    '主标题：' + title + '\n' +
+    '启用层级：' + activeLayers.map(function(l) { return l.code; }).join(' → ') + '（共 ' + activeLayers.length + ' 层）\n' +
+    '你的亲笔观点：' + userNoteCount + ' 条\n' +
+    '正面回应挑刺：' + activeDebates.length + ' 条';
+  if (!confirm(msg)) return;
+
+  // 若用户在底部原始抽屉里也顺手勾了几条模型卡片，一并作为补充弹药带进去
+  var selectedInsights = [];
+  var ids = Object.keys(_selectedInsights || {});
+  var modelResults = _currentAnalysisData.model_results || {};
+  for (var i = 0; i < ids.length; i++) {
+    var parts = ids[i].split('_');
+    var mName = parts.slice(0, -1).join('_');
+    var idx = parseInt(parts[parts.length - 1]);
+    var mIns = mName === 'inspire'
+      ? ((modelResults['Inspire 交叉激发'] || {}).insights || [])[idx]
+      : ((modelResults[mName] || {}).insights || [])[idx];
+    if (mIns) selectedInsights.push(Object.assign({}, mIns, {_from: mName}));
+  }
+
+  var payload = {
+    topic: title,
+    analysis_file: _currentAnalysisData._file || '',
+    four_layer_outline: out,
+    selected_insights: selectedInsights,
+    extra_points: (_customPoints || []).slice(),
+    project_id: _currentAnalysisData._project_id || null
+  };
+  fetch('/api/generate-article', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload)
+  }).then(function(r) { return r.json(); })
+  .then(function(data) {
+    if (data.job_id) {
+      if (_currentAnalysisData) {
+        _currentAnalysisData._stage = 'writing';
+        _currentAnalysisData.stage = 'writing';
+      }
+      __toast('✍️ 已按 4 层骨架启动写稿（约 1-2 分钟完成）', 'success');
+      loadAIAnalysis();
+    } else {
+      alert('启动写稿失败: ' + (data.error || '未知错误'));
+    }
+  }).catch(function(err) {
+    alert('请求失败: ' + (err.message || err));
+  });
 }
 
 // ── 超 30 天自动打入冷宫（手动触发）──

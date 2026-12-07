@@ -3125,6 +3125,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._json({"ok": True, **res})
         elif path == "/api/generate-promo-copy":
             self._generate_promo_copy(body)
+        elif path == "/api/synthesize-outline":
+            self._synthesize_outline(body)
+        elif path == "/api/save-outline":
+            self._save_outline(body)
         elif path == "/api/fetch-page-texts-batch":
             self._fetch_page_texts_batch(body)
         elif path == "/api/article-structure":
@@ -3866,9 +3870,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         self._json({"job_id": job_id, "status": "started", "topic": topic})
 
     def _start_article_gen(self, body):
-        """Generate article from analysis results or selected insights."""
+        """Generate article from 4-layer storyboard outline, analysis file, or selected insights."""
         selected_insights = body.get("selected_insights", [])
         extra_points = body.get("extra_points", [])
+        four_layer_outline = body.get("four_layer_outline")
         topic = body.get("topic", "")
         analysis_file = body.get("analysis_file", "")
         project_id = body.get("project_id")
@@ -3882,33 +3887,67 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._json({"error": str(exc)})
             return
 
-        if not selected_insights and not analysis_file and not extra_points:
-            self._json({"error": "need selected_insights, analysis_file, or extra_points"})
+        has_outline = isinstance(four_layer_outline, dict) and bool(four_layer_outline.get("layers"))
+        if not has_outline and not selected_insights and not analysis_file and not extra_points:
+            self._json({"error": "need four_layer_outline, selected_insights, analysis_file, or extra_points"})
             return
+
+        if project_id and not analysis_file:
+            row = _get_project(int(project_id))
+            if row and row.get("analysis_file"):
+                analysis_file = row.get("analysis_file")
+
+        # 若用户审定修改了 4 层骨架，立刻回写分析文件持久化
+        if has_outline and analysis_file:
+            try:
+                af_path = analysis_file if os.path.isabs(analysis_file) else os.path.join(CE_ROOT, analysis_file)
+                af_real = os.path.realpath(af_path)
+                if _is_safe_detail_path(af_real) and os.path.isfile(af_real):
+                    with open(af_real, "r", encoding="utf-8") as afh:
+                        af_data = json.load(afh)
+                    af_data["four_layer_outline"] = four_layer_outline
+                    with open(af_real, "w", encoding="utf-8") as afh:
+                        json.dump(af_data, afh, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
 
         job_id = f"article_{int(datetime.now().timestamp())}"
         _running_jobs[job_id] = {"status": "running", "type": "article", "topic": topic, "project_id": project_id}
 
         if project_id:
             _update_project(project_id, stage="writing")
-            _add_project_event(
-                project_id,
-                "writing_started",
-                f"基于 {len(selected_insights)} 个模型洞察 + {len(extra_points)} 个用户观点开始写作",
-            )
+            if has_outline:
+                active_layers = [l for l in (four_layer_outline.get("layers") or []) if isinstance(l, dict) and l.get("enabled") is not False]
+                user_notes_cnt = sum(1 for l in active_layers if (l.get("user_note") or "").strip())
+                evt_detail = f"按主编审定的 {len(active_layers)} 层骨架开始写作（含 {user_notes_cnt} 条亲笔观点）"
+            else:
+                evt_detail = f"基于 {len(selected_insights)} 个模型洞察 + {len(extra_points)} 个用户观点开始写作"
+            _add_project_event(project_id, "writing_started", evt_detail)
 
         def run():
             try:
                 from article.generator import generate_article, save_article
-                if selected_insights or extra_points:
+                analysis = None
+                if analysis_file:
+                    af_path = analysis_file if os.path.isabs(analysis_file) else os.path.join(CE_ROOT, analysis_file)
+                    if os.path.isfile(af_path):
+                        with open(af_path, "r", encoding="utf-8") as f:
+                            analysis = json.load(f)
+                if analysis is None:
                     analysis = {
                         "topic": topic,
                         "selected_insights": selected_insights,
                         "total_insights": len(selected_insights),
                     }
                 else:
-                    with open(analysis_file, "r", encoding="utf-8") as f:
-                        analysis = json.load(f)
+                    if topic:
+                        analysis["topic"] = topic
+                    if selected_insights:
+                        analysis["selected_insights"] = selected_insights
+                if has_outline:
+                    analysis["four_layer_outline"] = four_layer_outline
+                    if four_layer_outline.get("chosen_title"):
+                        analysis["topic"] = four_layer_outline["chosen_title"]
                 verification_pack, _ = _load_or_prepare_verification_pack(
                     project_id=project_id,
                     analysis_file=analysis_file,
@@ -4362,15 +4401,20 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 "}\n\n"
                 f"=== 文章摘要 ===\n{digest_src}"
             )
-            text = create_chat_completion(
-                api_key=api_key,
-                api_base=api_base,
+            from openai import OpenAI
+            cli = OpenAI(api_key=api_key, base_url=api_base)
+            resp = create_chat_completion(
+                cli,
                 model=model,
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=1600,
                 temperature=0.6,
             )
-            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", (text or "").strip())
+            text = (resp.choices[0].message.content or "").strip()
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+            m_j = re.search(r"\{[\s\S]*\}", text)
+            if m_j:
+                text = m_j.group(0)
             parsed = json.loads(text)
             parsed["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
             parsed["model"] = model
@@ -4382,6 +4426,85 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     pass
             _audit(self._audit_actor(), "promo.generate", target=os.path.basename(fpath), detail=f"model={model}")
             self._json({"ok": True, "cached": False, **parsed})
+        except Exception as e:
+            self._json({"ok": False, "error": _safe_err(e)})
+
+    def _synthesize_outline(self, body):
+        """Synthesize or re-architect the 4-layer Chief-Editor outline for an analysis file (async job)."""
+        analysis_file = (body.get("analysis_file") or "").strip()
+        project_id = body.get("project_id")
+        angle_hint = (body.get("angle_hint") or "").strip()
+
+        if project_id and not analysis_file:
+            row = _get_project(int(project_id))
+            if row:
+                analysis_file = row.get("analysis_file") or ""
+        if not analysis_file:
+            self._json({"ok": False, "error": "analysis_file is required"})
+            return
+
+        fpath = analysis_file if os.path.isabs(analysis_file) else os.path.join(CE_ROOT, analysis_file)
+        fpath = os.path.realpath(fpath)
+        if not _is_safe_detail_path(fpath) or not os.path.isfile(fpath):
+            self._json({"ok": False, "error": "analysis file not found"})
+            return
+
+        job_id = f"outline_{int(time.time())}_{abs(hash(fpath + angle_hint)) % 10000}"
+        _running_jobs[job_id] = {"status": "running", "type": "outline", "project_id": project_id}
+
+        def run():
+            try:
+                from article.multi_model import synthesize_four_layer_outline
+                with open(fpath, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                outline = synthesize_four_layer_outline(
+                    topic=data.get("topic") or "",
+                    context=data.get("context") or "",
+                    evidence_pack=data.get("evidence_pack") or {},
+                    model_results=data.get("model_results") or {},
+                    merged_insights=data.get("merged_insights") or [],
+                    disagreement_points=data.get("disagreement_points") or [],
+                    angle_hint=angle_hint,
+                )
+                data["four_layer_outline"] = outline
+                with open(fpath, "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False, indent=2)
+                _audit(self._audit_actor(), "outline.synthesize", target=os.path.basename(fpath), detail=f"angle={angle_hint[:60]}")
+                _running_jobs[job_id] = {"status": "done", "type": "outline", "result": outline}
+            except Exception as e:
+                _running_jobs[job_id] = {"status": "error", "error": str(e)}
+                print(f"[SynthesizeOutline] Error: {e}")
+
+        threading.Thread(target=run, daemon=True).start()
+        self._json({"ok": True, "job_id": job_id, "status": "started"})
+
+    def _save_outline(self, body):
+        """Persist Chief-Editor inline edits on the 4-layer outline back to the analysis JSON file."""
+        analysis_file = (body.get("analysis_file") or "").strip()
+        project_id = body.get("project_id")
+        outline = body.get("four_layer_outline")
+        if not isinstance(outline, dict) or not outline.get("layers"):
+            self._json({"ok": False, "error": "four_layer_outline is required"})
+            return
+        if project_id and not analysis_file:
+            row = _get_project(int(project_id))
+            if row:
+                analysis_file = row.get("analysis_file") or ""
+        if not analysis_file:
+            self._json({"ok": False, "error": "analysis_file is required"})
+            return
+        fpath = analysis_file if os.path.isabs(analysis_file) else os.path.join(CE_ROOT, analysis_file)
+        fpath = os.path.realpath(fpath)
+        if not _is_safe_detail_path(fpath) or not os.path.isfile(fpath):
+            self._json({"ok": False, "error": "analysis file not found"})
+            return
+        try:
+            with open(fpath, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            data["four_layer_outline"] = outline
+            with open(fpath, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            self._json({"ok": True})
         except Exception as e:
             self._json({"ok": False, "error": _safe_err(e)})
 
