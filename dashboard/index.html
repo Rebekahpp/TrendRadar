@@ -7927,6 +7927,82 @@ function _escFw(s) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+function _isValidHttpUrl(u) {
+  if (!u || typeof u !== 'string') return false;
+  var s = u.trim();
+  return (s.indexOf('http://') === 0 || s.indexOf('https://') === 0) && s.length > 10 && s.indexOf(' ') < 0;
+}
+
+function _renderMatchedSourcePills(sources, compact) {
+  if (!Array.isArray(sources) || !sources.length) return '';
+  var html = '<div style="margin-bottom:' + (compact ? '10px' : '14px') + ';display:flex;gap:6px;flex-wrap:wrap;align-items:center">';
+  html += '<span style="font-size:11px;color:#64748b;font-weight:600">关联资讯：</span>';
+  sources.forEach(function(s) {
+    if (!s) return;
+    var title = String(s.title || '').trim();
+    var src = String(s.source || '').trim();
+    var url = String(s.url || s.link || '').trim();
+    var label = _escFw(title) + (src ? ' <span style="color:#64748b">· ' + _escFw(src) + '</span>' : '');
+    if (_isValidHttpUrl(url)) {
+      html += '<a href="' + _escFw(url) + '" target="_blank" rel="noopener noreferrer" ' +
+        'title="点击新标签页查看原文：' + _escFw(title) + '" ' +
+        'style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:3px 9px;border-radius:6px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;text-decoration:none;transition:all .15s;line-height:1.45" ' +
+        'onmouseover="this.style.background=\'#dbeafe\';this.style.borderColor=\'#60a5fa\'" ' +
+        'onmouseout="this.style.background=\'#eff6ff\';this.style.borderColor=\'#bfdbfe\'">' +
+        '<span>🔗</span><span>' + label + '</span><span style="font-size:10px;opacity:.75">↗</span></a>';
+    } else if (title) {
+      var q = encodeURIComponent(title + (src ? ' ' + src.split('|')[0].trim() : ''));
+      var searchUrl = 'https://www.bing.com/search?q=' + q;
+      html += '<a href="' + searchUrl + '" target="_blank" rel="noopener noreferrer" ' +
+        'title="库内暂无原始直链，点击搜索原文：' + _escFw(title) + '" ' +
+        'style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:3px 9px;border-radius:6px;background:#f8fafc;color:#475569;border:1px dashed #cbd5e1;text-decoration:none;transition:all .15s;line-height:1.45" ' +
+        'onmouseover="this.style.background=\'#f1f5f9\';this.style.borderColor=\'#94a3b8\';this.style.color=\'#1e293b\'" ' +
+        'onmouseout="this.style.background=\'#f8fafc\';this.style.borderColor=\'#cbd5e1\';this.style.color=\'#475569\'">' +
+        '<span>🔍</span><span>' + label + '</span><span style="font-size:10px;opacity:.7">↗</span></a>';
+    }
+  });
+  html += '</div>';
+  return html;
+}
+
+function _matchStoryboardEvidenceSource(evText, evidenceLinks, sourcePool) {
+  if (evidenceLinks && typeof evidenceLinks === 'object' && evidenceLinks[evText]) {
+    var cached = evidenceLinks[evText];
+    if (cached && _isValidHttpUrl(cached.url)) return cached;
+  }
+  if (!evText || !Array.isArray(sourcePool) || !sourcePool.length) return null;
+  var evLow = String(evText).toLowerCase();
+  var normEv = evLow.replace(/[\W_]+/g, '');
+  var bestScore = 0;
+  var bestSrc = null;
+  for (var i = 0; i < sourcePool.length; i++) {
+    var s = sourcePool[i];
+    var u = String(s.url || s.link || '').trim();
+    if (!_isValidHttpUrl(u)) continue;
+    var t = String(s.title || '').trim();
+    if (!t) continue;
+    var tLow = t.toLowerCase();
+    var tokens = tLow.match(/[a-z0-9]{3,}|[\u4e00-\u9fff]{2,}/g) || [];
+    var seen = {};
+    var score = 0;
+    for (var j = 0; j < tokens.length; j++) {
+      var tok = tokens[j];
+      if (seen[tok]) continue;
+      seen[tok] = true;
+      if (evLow.indexOf(tok) >= 0) score += Math.max(2, tok.length);
+    }
+    var normT = tLow.replace(/[\W_]+/g, '');
+    if (normT.length >= 8 && (normEv.indexOf(normT.slice(0, 12)) >= 0 || normT.indexOf(normEv.slice(0, 12)) >= 0)) {
+      score += 20;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestSrc = { url: u, title: t, platform: s.platform || '' };
+    }
+  }
+  return bestScore >= 4 ? bestSrc : null;
+}
+
 function _updateFrameworksBadge(count) {
   var b = document.getElementById('frameworks-badge');
   if (!b) return;
@@ -7988,6 +8064,7 @@ async function _loadOverviewFrameworkStrip(optProjects) {
         '<div style="font-size:13.5px;font-weight:800;color:#0f172a">' + _escFw(pidTag + '｜' + (ap.working_title || '')) + '</div>' +
         '<button type="button" onclick="toggleOverviewFwPreview(-1)" style="border:none;background:none;color:#94a3b8;cursor:pointer;font-size:12px">收起 ✕</button></div>' +
         '<div style="font-size:12.5px;color:#475569;line-height:1.6;margin-bottom:10px"><strong>💡 核心论点：</strong>' + _escFw(ap.contrarian_thesis || '') + '</div>' +
+        _renderMatchedSourcePills(ap.matched_sources || [], true) +
         '<div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">' +
         '<button type="button" class="btn" style="font-size:12px;padding:5px 12px" onclick="openFrameworkProposalCard(\'' + _escFw(pidTag) + '\')">🧩 查看 ' + _escFw(pidTag) + ' 完整四层提案卡 →</button>' +
         (amp
@@ -8201,15 +8278,9 @@ function _paintFrameworkProposalsView(data) {
         html += '</div></div>';
       }
 
-      // Matched sources pills
+      // Matched sources pills (clickable links to original articles)
       if (sources.length) {
-        html += '<div style="margin-bottom:14px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">';
-        html += '<span style="font-size:11px;color:#64748b">关联资讯：</span>';
-        sources.forEach(function(s) {
-          html += '<span style="font-size:11px;padding:2px 8px;border-radius:6px;background:#f1f5f9;color:#475569;border:1px solid #e2e8f0">' +
-            _escFw(s.title || '') + (s.source ? ' · ' + _escFw(s.source) : '') + '</span>';
-        });
-        html += '</div>';
+        html += _renderMatchedSourcePills(sources, false);
       }
 
       // Founder perspective injection & Launch button
@@ -9582,9 +9653,24 @@ function _renderFourLayerStoryboard(data) {
     }
 
     if (evs.length > 0) {
+      var epAll = data.evidence_pack || {};
+      var srcPool = (epAll.direct_sources || []).concat(epAll.industry_sources || [], epAll.trending_sources || []);
       h += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px;padding:0 4px">';
       evs.forEach(function(ev) {
-        h += '<span style="font-size:11.5px;line-height:1.45;padding:3px 9px;border-radius:6px;background:#f1f5f9;border:1px solid #e2e8f0;color:#475569">📌 ' + escapeHtml(ev) + '</span>';
+        var evText = (typeof ev === 'object' && ev) ? (ev.text || ev.title || '') : String(ev || '');
+        var matched = (typeof ev === 'object' && ev && _isValidHttpUrl(ev.url))
+          ? { url: ev.url, title: ev.title || evText }
+          : _matchStoryboardEvidenceSource(evText, ly.evidence_links, srcPool);
+        if (matched && _isValidHttpUrl(matched.url)) {
+          h += '<a href="' + escapeHtml(matched.url) + '" target="_blank" rel="noopener noreferrer" ' +
+            'title="点击查看原文：' + escapeHtml(matched.title || evText) + '" ' +
+            'style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;line-height:1.45;padding:3px 9px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;text-decoration:none;transition:all .15s" ' +
+            'onmouseover="this.style.background=\'#dbeafe\';this.style.borderColor=\'#60a5fa\'" ' +
+            'onmouseout="this.style.background=\'#eff6ff\';this.style.borderColor=\'#bfdbfe\'">' +
+            '<span>📌</span><span>' + escapeHtml(evText) + '</span><span style="font-size:10px;opacity:.75">↗</span></a>';
+        } else {
+          h += '<span style="font-size:11.5px;line-height:1.45;padding:3px 9px;border-radius:6px;background:#f1f5f9;border:1px solid #e2e8f0;color:#475569">📌 ' + escapeHtml(evText) + '</span>';
+        }
       });
       h += '</div>';
     }
