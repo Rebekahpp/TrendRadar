@@ -703,10 +703,15 @@ def _init_workflow_db():
         review_score REAL,
         review_verdict TEXT,
         notes TEXT DEFAULT '',
-        cover_image TEXT DEFAULT ''
+        cover_image TEXT DEFAULT '',
+        edit_seconds INTEGER DEFAULT 0
     )""")
     try:
         conn.execute("ALTER TABLE projects ADD COLUMN cover_image TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute("ALTER TABLE projects ADD COLUMN edit_seconds INTEGER DEFAULT 0")
     except sqlite3.OperationalError:
         pass
     conn.execute("""CREATE TABLE IF NOT EXISTS project_events (
@@ -3139,6 +3144,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._generate_framework_proposals_api(body)
         elif path == "/api/save-article":
             self._save_article_content(body)
+        elif path == "/api/project-edit-time":
+            self._save_project_edit_time(body)
         elif path == "/api/polish-section":
             self._polish_article_section(body)
         elif path == "/api/article-chat-revise":
@@ -3226,6 +3233,32 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
         threading.Thread(target=_worker, daemon=True).start()
         self._json({"ok": True, "job_id": job_id, "status": "running"})
+
+    def _save_project_edit_time(self, body):
+        """Persist accumulated human-review editing seconds for a project."""
+        pid = body.get("project_id")
+        if not pid:
+            self._json({"ok": False, "error": "project_id required"}, 400)
+            return
+        try:
+            pid_int = int(pid)
+            req_sec = max(0, int(body.get("edit_seconds", 0)))
+        except (TypeError, ValueError):
+            self._json({"ok": False, "error": "invalid project_id or edit_seconds"}, 400)
+            return
+        reset = bool(body.get("reset", False))
+        conn = _workflow_conn()
+        row = conn.execute("SELECT edit_seconds FROM projects WHERE id = ?", (pid_int,)).fetchone()
+        if not row:
+            conn.close()
+            self._json({"ok": False, "error": "project not found"}, 404)
+            return
+        cur_sec = int(row[0] or 0)
+        new_sec = req_sec if reset else max(cur_sec, req_sec)
+        conn.execute("UPDATE projects SET edit_seconds = ? WHERE id = ?", (new_sec, pid_int))
+        conn.commit()
+        conn.close()
+        self._json({"ok": True, "project_id": pid_int, "edit_seconds": new_sec})
 
     def _save_article_content(self, body):
         """Save inline human edits back to the article .md file safely."""
