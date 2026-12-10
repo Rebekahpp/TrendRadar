@@ -3542,14 +3542,28 @@ async function loadAIAnalysis() {
     }
 
     var analysisList = Array.isArray(analyses) ? analyses : [];
-    // 去重：同一 topic 只保留最新的分析（按 timestamp 降序已排好，取第一个）
+    // 去重：同一 topic 优先保留活跃/已有成果的项目（严禁 failed/archived 重复空壳把已完成的 insights/成稿吞掉！）
+    var stagePriority = {published: 8, ready: 7, human_review: 6, review: 5, writing: 4, insights: 3, analysis: 2, rejected: 1, failed: 0, archived: -1};
+    var sortedForDedup = analysisList.slice().sort(function(a, b) {
+      var pa = stagePriority[a.stage || 'insights'] || 0;
+      var pb = stagePriority[b.stage || 'insights'] || 0;
+      if ((pa >= 2) !== (pb >= 2)) return (pb >= 2 ? 1 : 0) - (pa >= 2 ? 1 : 0);
+      if (pa !== pb && (pa <= 0 || pb <= 0)) return pb - pa;
+      return (b.timestamp || 0) - (a.timestamp || 0);
+    });
     var seenTopics = {};
     var dedupedList = [];
-    for (var di = 0; di < analysisList.length; di++) {
-      var topicKey = (analysisList[di].topic || '').replace(/\s+/g, '').substring(0, 30);
-      if (!topicKey || seenTopics[topicKey]) continue;
-      seenTopics[topicKey] = true;
-      dedupedList.push(analysisList[di]);
+    for (var di = 0; di < sortedForDedup.length; di++) {
+      var itemD = sortedForDedup[di];
+      var topicKey = (itemD.topic || '').replace(/\s+/g, '').substring(0, 30);
+      if (!topicKey) continue;
+      if (itemD.stage === 'failed' || itemD.stage === 'archived') {
+        if (seenTopics[topicKey]) continue;
+      } else {
+        if (seenTopics[topicKey]) continue;
+        seenTopics[topicKey] = true;
+      }
+      dedupedList.push(itemD);
     }
     analysisList = dedupedList;
     // 内存中正在跑的 job（顶部进度卡已渲染）→ 列表去重，避免同一分析显示两次
@@ -8339,6 +8353,13 @@ function _paintFrameworkProposalsView(data) {
           '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
           '<button class="btn btn-primary" style="font-size:12.5px;padding:7px 16px;background:#059669;border-color:#059669" onclick="_goToProject(' + matchedProj.id + ')">📝 查看/编辑现成文章并推送公众号 →</button>' +
           '<button class="btn" style="font-size:12px;padding:7px 12px" onclick="if(confirm(\'已有现成成稿，确定要按上方补充重新生成一篇新稿吗？\')) launchProposalWriting(' + idx + ')">🔄 另起新稿重生成</button>' +
+          '</div></div>';
+      } else if (matchedProj && matchedProj.analysis_file) {
+        html += '<div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">' +
+          '<span style="font-size:12px;color:#3730a3;font-weight:600">🧭 该提案已完成多模型分析与 4 层骨架审定台（无需重复花钱重跑，直接进去开写即可）</span>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+          '<button class="btn btn-primary" style="font-size:12.5px;padding:7px 16px;background:#4f46e5;border-color:#4f46e5" onclick="_goToProject(' + matchedProj.id + ')">🧭 直接进入 4 层骨架审定台开写 →</button>' +
+          '<button class="btn" style="font-size:12px;padding:7px 12px" onclick="if(confirm(\'已有现成分析骨架，确定要花 API 重新跑一遍分析吗？\')) launchProposalWriting(' + idx + ')">🔄 重跑分析</button>' +
           '</div></div>';
       } else {
         html += '<div style="margin-top:10px;display:flex;justify-content:flex-end;gap:8px">' +
