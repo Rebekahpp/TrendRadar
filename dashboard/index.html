@@ -8442,10 +8442,18 @@ async function regenerateFrameworkProposals() {
   var btn = document.getElementById('fw-regen-btn');
   var st = document.getElementById('fw-regen-status');
   var days = parseInt((document.getElementById('fw-days-select') || {}).value || '14', 10);
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ 扫描 108 框架并由 Opus 5.5 提炼中...'; }
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ 扫描 112 框架并流式提炼中...'; }
+  var startTs = Date.now();
+  var _resetBtn = function(errHtml) {
+    if (window._fwPollTimer) { clearInterval(window._fwPollTimer); window._fwPollTimer = null; }
+    var b = document.getElementById('fw-regen-btn');
+    var s = document.getElementById('fw-regen-status');
+    if (b) { b.disabled = false; b.textContent = '✨ 重新扫描提炼 5 份提案'; }
+    if (s && errHtml) { s.style.display = 'block'; s.innerHTML = errHtml; }
+  };
   if (st) {
     st.style.display = 'block';
-    st.innerHTML = '<div style="padding:10px 12px;border-radius:8px;background:#eff6ff;color:#1e40af;font-size:12.5px">⏳ 已提交后台任务：正在扫描近 ' + days + ' 天跨源资讯并调用 claude-opus-5-5 提炼 5 份原创框架提案（约需 60–90 秒），完成后自动刷新...</div>';
+    st.innerHTML = '<div style="padding:10px 12px;border-radius:8px;background:#eff6ff;color:#1e40af;font-size:12.5px">⏳ 已提交后台任务：正在扫描近 ' + days + ' 天跨源资讯并流式提炼 5 份原创框架提案，完成后自动刷新...</div>';
   }
   try {
     var resp = await fetch('/api/framework-proposals', {
@@ -8457,28 +8465,50 @@ async function regenerateFrameworkProposals() {
     if (!d.ok) throw new Error(d.error || '提交失败');
     if (d.job_id) {
       if (window._fwPollTimer) clearInterval(window._fwPollTimer);
+      var consecutiveErr = 0;
       window._fwPollTimer = setInterval(async function() {
+        var elapsed = Math.floor((Date.now() - startTs) / 1000);
+        if (elapsed > 360) {
+          _resetBtn('<div style="padding:10px 12px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12.5px">❌ 提炼超时（超过 6 分钟未完成），已自动停止等待，请稍后重试。</div>');
+          return;
+        }
         try {
           var jr = await fetch('/api/job/' + d.job_id);
+          if (jr.status === 404) {
+            _resetBtn('<div style="padding:10px 12px;border-radius:8px;background:#fffbeb;color:#b45309;font-size:12.5px">⚠️ 后台任务已中断（服务可能刚完成热更新重启），请再次点击「✨ 重新扫描提炼 5 份提案」。</div>');
+            return;
+          }
           var job = await jr.json();
+          consecutiveErr = 0;
+          if (!job || job.error && job.status !== 'error' && job.status !== 'running' && job.status !== 'done') {
+            _resetBtn('<div style="padding:10px 12px;border-radius:8px;background:#fffbeb;color:#b45309;font-size:12.5px">⚠️ 后台任务记录已失效（' + _escFw((job && job.error) || '服务已重启') + '），请重新点击提炼。</div>');
+            return;
+          }
           if (job.status === 'done') {
-            clearInterval(window._fwPollTimer);
-            window._fwPollTimer = null;
+            if (window._fwPollTimer) { clearInterval(window._fwPollTimer); window._fwPollTimer = null; }
             renderFrameworkProposals();
           } else if (job.status === 'error') {
-            clearInterval(window._fwPollTimer);
-            window._fwPollTimer = null;
-            if (btn) { btn.disabled = false; btn.textContent = '✨ 重新扫描提炼 5 份提案'; }
-            if (st) st.innerHTML = '<div style="padding:10px 12px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12.5px">❌ 提炼失败：' + _escFw(job.error || '未知错误') + '</div>';
+            _resetBtn('<div style="padding:10px 12px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12.5px">❌ 提炼失败：' + _escFw(job.error || '未知错误') + '</div>');
+          } else if (job.status === 'running') {
+            var sEl = document.getElementById('fw-regen-status');
+            var bEl = document.getElementById('fw-regen-btn');
+            if (bEl) bEl.textContent = '⏳ 提炼中 (' + elapsed + 's)...';
+            if (sEl) sEl.innerHTML = '<div style="padding:10px 12px;border-radius:8px;background:#eff6ff;color:#1e40af;font-size:12.5px">⏳ 已耗时 <strong>' + elapsed + 's</strong> · ' + _escFw(job.phase || '正在流式提炼 5 份原创框架提案...') + '</div>';
+          } else {
+            _resetBtn('<div style="padding:10px 12px;border-radius:8px;background:#fffbeb;color:#b45309;font-size:12.5px">⚠️ 任务状态异常（' + _escFw(job.status || 'unknown') + '），请重新点击提炼。</div>');
           }
-        } catch (e) {}
+        } catch (e) {
+          consecutiveErr++;
+          if (consecutiveErr >= 5) {
+            _resetBtn('<div style="padding:10px 12px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12.5px">❌ 轮询连接连续失败，请刷新页面后重试。</div>');
+          }
+        }
       }, 3000);
     } else {
       renderFrameworkProposals();
     }
   } catch (e) {
-    if (btn) { btn.disabled = false; btn.textContent = '✨ 重新扫描提炼 5 份提案'; }
-    if (st) st.innerHTML = '<div style="padding:10px 12px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12.5px">❌ 请求失败：' + _escFw(e.message || e) + '</div>';
+    _resetBtn('<div style="padding:10px 12px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12.5px">❌ 请求失败：' + _escFw(e.message || e) + '</div>');
   }
 }
 

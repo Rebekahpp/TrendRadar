@@ -3208,27 +3208,53 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return
 
         job_id = f"fw_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        started_ts = time.time()
         _running_jobs[job_id] = {
             "status": "running",
             "type": "framework_proposals",
             "days": days,
             "count": count,
+            "phase": f"正在扫描近 {days} 天跨源资讯并匹配框架库...",
+            "started_at": started_ts,
+            "elapsed_sec": 0,
         }
 
         def _worker():
+            def _on_progress(msg):
+                job_cur = _running_jobs.get(job_id)
+                if isinstance(job_cur, dict) and job_cur.get("status") == "running":
+                    job_cur["phase"] = str(msg)
+                    job_cur["elapsed_sec"] = int(time.time() - started_ts)
+
             try:
                 from article.framework_engine import generate_framework_proposals
-                res = generate_framework_proposals(days=days, count=count, use_llm=use_llm, save=True)
+                res = generate_framework_proposals(
+                    days=days,
+                    count=count,
+                    use_llm=use_llm,
+                    save=True,
+                    progress_cb=_on_progress,
+                )
+                if use_llm and res.get("model") == "rule_fallback":
+                    _running_jobs[job_id] = {
+                        "status": "error",
+                        "type": "framework_proposals",
+                        "error": f"大模型提炼失败（{res.get('llm_error') or '超时'}），已保留原有高质量提案未被覆盖",
+                        "elapsed_sec": int(time.time() - started_ts),
+                    }
+                    return
                 _running_jobs[job_id] = {
                     "status": "done",
                     "type": "framework_proposals",
                     "result": res,
+                    "elapsed_sec": int(time.time() - started_ts),
                 }
             except Exception as e:
                 _running_jobs[job_id] = {
                     "status": "error",
                     "type": "framework_proposals",
                     "error": _safe_err(e),
+                    "elapsed_sec": int(time.time() - started_ts),
                 }
 
         threading.Thread(target=_worker, daemon=True).start()
