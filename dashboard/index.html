@@ -8145,12 +8145,16 @@ function openFrameworkProposalCard(proposalId) {
   switchView('frameworks');
 }
 
-async function renderFrameworkProposals() {
+async function renderFrameworkProposals(batchDate) {
   var content = document.getElementById('content');
+  var reqDate = (typeof batchDate === 'string' && batchDate.trim()) ? batchDate.trim() : (window._activeFwBatchDate || '');
+  if (batchDate === '') reqDate = '';
+  window._activeFwBatchDate = reqDate;
   content.innerHTML = '<div style="padding:36px;text-align:center;color:var(--text-muted)">正在加载框架提案与关联成稿状态...</div>';
   try {
+    var apiUrl = '/api/framework-proposals' + (reqDate ? ('?date=' + encodeURIComponent(reqDate)) : '');
     var results = await Promise.all([
-      fetch('/api/framework-proposals').then(function(r) { return r.json(); }),
+      fetch(apiUrl).then(function(r) { return r.json(); }),
       fetch('/api/projects').then(function(r) { return r.json(); }).catch(function() { return []; })
     ]);
     var data = results[0];
@@ -8166,28 +8170,25 @@ async function renderFrameworkProposals() {
 
 function _findMatchingProjectForProposal(p) {
   var projs = window._fwProjectsList || [];
-  var pidCode = (p.proposal_id || '').trim().toLowerCase();
   var fwName = (p.framework_name || '').trim().toLowerCase();
   var wTitle = (p.working_title || '').trim();
-  // 取拟定标题冒号前的核心钩子（如“省 Token 还是买上限”）以及前 8 字做双向鲁棒匹配
-  var hookHead = wTitle.split(/[：:]/)[0].trim().toLowerCase();
+  // 取拟定标题冒号/问号前的核心钩子以及前 8 字做双向鲁棒匹配（避免跨历史期次误撞同名 P1~P5）
+  var hookHead = wTitle.split(/[：:？?]/)[0].trim().toLowerCase();
   var titlePrefix = wTitle.slice(0, 8).toLowerCase();
-  var fwIds = (p.source_framework_ids || []).map(function(x) { return String(x || '').toLowerCase(); });
 
   for (var i = 0; i < projs.length; i++) {
     var pr = projs[i];
     if (!pr.article_file && pr.stage === 'failed') continue;
+    if (pr.stage === 'archived') continue;
     var hay = ((pr.topic || '') + ' ' + (pr.article_title || '') + ' ' + (pr.notes || '')).toLowerCase();
-    if (pidCode && (hay.indexOf('proposal:' + pidCode) !== -1 || hay.indexOf('【' + pidCode) !== -1 || hay.indexOf('[' + pidCode + ']') !== -1)) {
+    if (fwName && fwName.length >= 3 && hay.indexOf(fwName) !== -1) {
       return pr;
     }
-    if ((fwName && hay.indexOf(fwName) !== -1) ||
-        (hookHead && hookHead.length >= 5 && hay.indexOf(hookHead) !== -1) ||
-        (titlePrefix && titlePrefix.length >= 6 && hay.indexOf(titlePrefix) !== -1)) {
+    if (hookHead && hookHead.length >= 6 && hay.indexOf(hookHead) !== -1) {
       return pr;
     }
-    for (var fi = 0; fi < fwIds.length; fi++) {
-      if (fwIds[fi] && hay.indexOf(fwIds[fi]) !== -1) return pr;
+    if (titlePrefix && titlePrefix.length >= 6 && hay.indexOf(titlePrefix) !== -1) {
+      return pr;
     }
   }
   return null;
@@ -8211,6 +8212,27 @@ function _paintFrameworkProposalsView(data) {
   html += '<button id="fw-regen-btn" class="btn btn-primary" style="font-size:12px;padding:7px 14px" onclick="regenerateFrameworkProposals()">✨ 重新扫描提炼 5 份提案</button>';
   html += '<button class="btn" style="font-size:12px;padding:7px 12px" onclick="toggleFrameworkLibraryDrawer()">📚 ' + (window._fwDrawerOpen ? '收起' : '浏览') + ' ' + libSize + ' 框架库</button>';
   html += '</div></div>';
+
+  // Historical batches switcher bar
+  var batches = (data && data.available_batches) || [];
+  var curBatch = (data && data.batch_date) || '';
+  if (batches.length > 0) {
+    html += '<div style="margin-top:12px;padding-top:12px;border-top:1px solid #f1f5f9;display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
+    html += '<span style="font-size:12px;font-weight:700;color:#334155">🗂️ 框架期次（含历史）：</span>';
+    batches.forEach(function(b, bi) {
+      var active = b.date === curBatch;
+      var tag = bi === 0 ? ' · 最新' : ' · 历史';
+      var tip = (b.titles || []).join(' / ');
+      html += '<button type="button" title="' + _escFw(tip) + '" onclick="renderFrameworkProposals(\'' + _escFw(b.date) + '\')" ' +
+        'style="display:inline-flex;align-items:center;gap:5px;padding:4px 11px;border-radius:999px;font-size:12px;cursor:pointer;transition:all .15s;' +
+        'border:1px solid ' + (active ? '#1d4ed8' : '#cbd5e1') + ';' +
+        'background:' + (active ? '#1d4ed8' : '#f8fafc') + ';' +
+        'color:' + (active ? '#ffffff' : '#334155') + ';font-weight:' + (active ? '700' : '600') + '">' +
+        '<span>📅 ' + _escFw(b.date) + tag + '</span>' +
+        '<span style="font-size:10.5px;opacity:.85">(' + (b.count || 0) + '份)</span></button>';
+    });
+    html += '</div>';
+  }
 
   // Run metadata strip
   if (data && proposals.length) {

@@ -2252,19 +2252,27 @@ def _get_frameworks_payload(params=None) -> dict:
         return {"ok": False, "frameworks": [], "error": _safe_err(e)}
 
 
-def _get_framework_proposals_payload() -> dict:
-    """Return latest generated cross-news framework proposals (auto-expire > 30 days)."""
+def _get_framework_proposals_payload(params=None) -> dict:
+    """Return latest or requested historical batch of cross-news framework proposals."""
     try:
         from article.framework_engine import get_latest_framework_proposals
-        data = get_latest_framework_proposals() or {}
-        gen_at = str(data.get("generated_at") or data.get("date") or "").strip()
-        if gen_at:
-            try:
-                dt = datetime.fromisoformat(gen_at[:19].replace(" ", "T"))
-                if (datetime.now() - dt).days >= _STALE_TTL_DAYS:
-                    return {"ok": True, "proposals": [], "expired": True, "ttl_days": _STALE_TTL_DAYS}
-            except Exception:
-                pass
+        req_date = ((params or {}).get("date", [""])[0] or "").strip() or None
+        data = get_latest_framework_proposals(batch_date=req_date) or {}
+        if not req_date:
+            gen_at = str(data.get("generated_at") or data.get("date") or "").strip()
+            if gen_at:
+                try:
+                    dt = datetime.fromisoformat(gen_at[:19].replace(" ", "T"))
+                    if (datetime.now() - dt).days >= _STALE_TTL_DAYS:
+                        return {
+                            "ok": True,
+                            "proposals": [],
+                            "expired": True,
+                            "ttl_days": _STALE_TTL_DAYS,
+                            "available_batches": data.get("available_batches") or [],
+                        }
+                except Exception:
+                    pass
         return {"ok": True, **data}
     except Exception as e:
         return {"ok": False, "proposals": [], "error": _safe_err(e)}
@@ -5580,7 +5588,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             "/api/pending-approvals": lambda: _pending_approvals_payload(),
             "/api/curated-links": lambda: _get_curated_links_payload(params),
             "/api/frameworks": lambda: _get_frameworks_payload(params),
-            "/api/framework-proposals": lambda: _get_framework_proposals_payload(),
+            "/api/framework-proposals": lambda: _get_framework_proposals_payload(params),
             "/api/article-versions": lambda: _get_article_versions_payload(params),
             "/api/video/scripts": lambda: _list_video_scripts(),
             "/api/projects": lambda: _list_projects(params.get("stage", [""])[0]),
