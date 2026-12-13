@@ -1483,9 +1483,12 @@ button { font-family: inherit; }
       .then(function(r){ return r.json(); })
       .then(function(d){
         if(d && d.auth_configured === false){
+          window._authReady = true;
+          if(typeof window.__consumePendingDeepLink === 'function'){ setTimeout(window.__consumePendingDeepLink, 120); }
           return; // 服务器未配置鉴权 → 直接放行
         }
         if(!d || !d.user){
+          window._authReady = false;
           showLogin('请登录以继续');
           return;
         }
@@ -1493,6 +1496,8 @@ button { font-family: inherit; }
         if(d.csrf_token){
           window._csrfToken = d.csrf_token;
         }
+        window._authReady = true;
+        if(typeof window.__consumePendingDeepLink === 'function'){ setTimeout(window.__consumePendingDeepLink, 120); }
       })
       .catch(function(){ /* 网络问题，先不弹，让 fetch 拦截器兜底 */ });
   }
@@ -10708,6 +10713,204 @@ setTimeout(function() { _loadOverviewFrameworkStrip(); }, 600);
   window.addEventListener('resize', updateFabVisibility, { passive: true });
   setInterval(updateFabVisibility, 900);
   setTimeout(updateFabVisibility, 500);
+})();
+
+// ── 飞书 AI 热点深链一键开写（?action=write&topic=...&context=... / ?view=...）──
+(function initFeishuWriteDeepLink() {
+  var DL_STORAGE_KEY = 'ai_radar_deeplink_v1';
+
+  // 1. 页面加载第一时间捕获 URL 参数并清理地址栏，支持未登录时登录后自动续接
+  try {
+    var params = new URLSearchParams(window.location.search || '');
+    var action = (params.get('action') || '').trim();
+    var view = (params.get('view') || '').trim();
+    var topic = (params.get('topic') || '').trim();
+    var context = (params.get('context') || '').trim();
+    var source = (params.get('source') || 'feishu').trim();
+    if ((action === 'write' && (topic || context)) || view) {
+      sessionStorage.setItem(DL_STORAGE_KEY, JSON.stringify({
+        action: action,
+        view: view,
+        topic: topic,
+        context: context,
+        source: source,
+        ts: Date.now()
+      }));
+      if (window.history && window.history.replaceState) {
+        var cleanUrl = window.location.pathname + (window.location.hash || '');
+        window.history.replaceState(null, '', cleanUrl);
+      }
+    }
+  } catch (e) { /* ignore storage/url errors */ }
+
+  function ensureModal() {
+    var modal = document.getElementById('feishu-write-modal');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'feishu-write-modal';
+    modal.style.cssText = 'display:none;position:fixed;inset:0;z-index:1060;background:rgba(15,23,42,0.52);backdrop-filter:blur(3px);align-items:center;justify-content:center;padding:16px';
+    modal.innerHTML =
+      '<div style="background:#fff;border-radius:14px;width:min(680px,96vw);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(15,23,42,0.28);overflow:hidden">' +
+      '  <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;background:linear-gradient(135deg,#f8fafc,#eff6ff)">' +
+      '    <div>' +
+      '      <div style="font-size:16px;font-weight:700;color:var(--text);display:flex;align-items:center;gap:8px">' +
+      '        <span>✍️ 从飞书热点一键开写</span>' +
+      '        <span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:#dbeafe;color:#1d4ed8">直达写作生产线</span>' +
+      '      </div>' +
+      '      <div style="font-size:12px;color:var(--text-muted);margin-top:3px">已自动带入飞书 AI 热点与点评，可微调标题或补一句你的核心判断，一键启动多模型分析与 4 层骨架</div>' +
+      '    </div>' +
+      '    <button type="button" class="btn" style="padding:4px 10px" id="fw-close-btn">✕</button>' +
+      '  </div>' +
+      '  <div style="padding:18px 20px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:14px">' +
+      '    <div>' +
+      '      <label for="fw-topic-input" style="display:block;font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px">选题方向 / 拟定标题</label>' +
+      '      <input id="fw-topic-input" type="text" placeholder="输入想写的核心选题..." style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:14px;font-weight:600;color:var(--text);font-family:inherit;box-sizing:border-box">' +
+      '    </div>' +
+      '    <div>' +
+      '      <label for="fw-context-input" style="display:block;font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px">飞书热点摘要与背景上下文</label>' +
+      '      <textarea id="fw-context-input" rows="5" placeholder="热点事实、一句话概括与点评..." style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:13px;line-height:1.6;color:var(--text);font-family:inherit;resize:vertical;box-sizing:border-box"></textarea>' +
+      '    </div>' +
+      '    <div>' +
+      '      <label for="fw-angle-input" style="display:block;font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px">补充你的个人视角 / 想打透的问题（选填）</label>' +
+      '      <textarea id="fw-angle-input" rows="2" placeholder="例如：我想重点拆解这件事对中小团队的真实成本账，不要泛泛科普…（留空也可直接开写）" style="width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:8px;font-size:13px;line-height:1.55;color:var(--text);font-family:inherit;resize:vertical;box-sizing:border-box"></textarea>' +
+      '    </div>' +
+      '  </div>' +
+      '  <div style="padding:14px 20px;border-top:1px solid var(--border);background:#f8fafc;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">' +
+      '    <button type="button" class="btn" id="fw-pick-btn">📌 先加入选题工作台</button>' +
+      '    <div style="display:flex;align-items:center;gap:8px">' +
+      '      <button type="button" class="btn" id="fw-cancel-btn">取消</button>' +
+      '      <button type="button" class="btn btn-primary" id="fw-start-btn" style="padding:8px 18px;font-weight:700">🚀 启动多模型分析 &amp; 生成骨架</button>' +
+      '    </div>' +
+      '  </div>' +
+      '</div>';
+    document.body.appendChild(modal);
+
+    function closeModal() {
+      modal.style.display = 'none';
+    }
+    document.getElementById('fw-close-btn').onclick = closeModal;
+    document.getElementById('fw-cancel-btn').onclick = closeModal;
+    modal.addEventListener('click', function(ev) {
+      if (ev.target === modal) closeModal();
+    });
+    document.addEventListener('keydown', function(ev) {
+      if (ev.key === 'Escape' && modal.style.display === 'flex') closeModal();
+    });
+
+    document.getElementById('fw-pick-btn').onclick = function() {
+      var t = (document.getElementById('fw-topic-input').value || '').trim();
+      if (!t) {
+        if (window.__toast) window.__toast('请先填写选题标题', 'warning');
+        return;
+      }
+      if (typeof pickedTopics !== 'undefined') {
+        if (!pickedTopics.some(function(p) { return p.title === t; })) {
+          pickedTopics.push({ title: t, url: '', source: '飞书 AI 热点', time: new Date().toISOString() });
+          try { localStorage.setItem('ai-radar-picks', JSON.stringify(pickedTopics)); } catch (e) {}
+          if (typeof renderTopicBench === 'function') renderTopicBench();
+        }
+      }
+      closeModal();
+      if (window.__toast) window.__toast('📌 已加入选题工作台，随时可组合多条一起开写', 'success');
+    };
+
+    document.getElementById('fw-start-btn').onclick = async function() {
+      var btn = this;
+      var t = (document.getElementById('fw-topic-input').value || '').trim();
+      var ctx = (document.getElementById('fw-context-input').value || '').trim();
+      var angle = (document.getElementById('fw-angle-input').value || '').trim();
+      if (!t) {
+        if (window.__toast) window.__toast('请先填写选题方向或标题', 'warning');
+        document.getElementById('fw-topic-input').focus();
+        return;
+      }
+      var fullContext = ctx;
+      if (angle) {
+        fullContext = (fullContext ? fullContext + '\n\n' : '') + '【主创核心视角】\n' + angle;
+      }
+      if (!fullContext) fullContext = t;
+
+      btn.disabled = true;
+      btn.textContent = '⚡ 正在启动多模型分析...';
+      try {
+        var resp = await fetch('/api/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ topic: t, context: fullContext })
+        });
+        var data = await resp.json();
+        if (data && data.job_id) {
+          closeModal();
+          if (typeof trackJob === 'function') {
+            trackJob(data.job_id, t.substring(0, 32) + (t.length > 32 ? '...' : ''));
+          }
+          if (typeof switchView === 'function') {
+            switchView('analysis');
+          }
+          setTimeout(function() {
+            if (typeof loadAIAnalysis === 'function') loadAIAnalysis();
+          }, 800);
+          if (window.__toast) window.__toast('🚀 已进入内容生产线，多模型正在并行拆解并生成 4 层骨架', 'success');
+        } else {
+          throw new Error((data && data.error) || '后端未返回 job_id');
+        }
+      } catch (err) {
+        if (window.__toast) window.__toast('❌ 启动失败：' + (err.message || err), 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🚀 启动多模型分析 & 生成骨架';
+      }
+    };
+
+    return modal;
+  }
+
+  window.openFeishuWriteModal = function(topic, context) {
+    var modal = ensureModal();
+    document.getElementById('fw-topic-input').value = topic || '';
+    document.getElementById('fw-context-input').value = context || '';
+    document.getElementById('fw-angle-input').value = '';
+    modal.style.display = 'flex';
+    setTimeout(function() {
+      var angleEl = document.getElementById('fw-angle-input');
+      var topicEl = document.getElementById('fw-topic-input');
+      if (topic && angleEl) angleEl.focus();
+      else if (topicEl) topicEl.focus();
+    }, 60);
+  };
+
+  window.__consumePendingDeepLink = function() {
+    var mask = document.getElementById('ar-auth-mask');
+    if (mask && !mask.classList.contains('hidden')) return;
+    var raw = null;
+    try { raw = sessionStorage.getItem(DL_STORAGE_KEY); } catch (e) { return; }
+    if (!raw) return;
+    var dl = null;
+    try { dl = JSON.parse(raw); } catch (e) { return; }
+    // 超过 30 分钟的旧深链丢弃
+    if (!dl || (dl.ts && Date.now() - dl.ts > 30 * 60 * 1000)) {
+      try { sessionStorage.removeItem(DL_STORAGE_KEY); } catch (e) {}
+      return;
+    }
+    try { sessionStorage.removeItem(DL_STORAGE_KEY); } catch (e) {}
+
+    var allowedViews = ['overview', 'all', 'ai', 'hot', 'rss', 'frameworks', 'picks', 'analysis', 'data', 'competitors', 'comments', 'video', 'console'];
+    if (dl.view && allowedViews.indexOf(dl.view) !== -1 && typeof switchView === 'function') {
+      switchView(dl.view);
+    }
+    if (dl.action === 'write') {
+      if (!dl.view && typeof switchView === 'function') {
+        switchView('analysis');
+      }
+      setTimeout(function() {
+        window.openFeishuWriteModal(dl.topic || '', dl.context || '');
+      }, 180);
+    }
+  };
+
+  if (window._authReady) {
+    setTimeout(window.__consumePendingDeepLink, 150);
+  }
 })();
 </script>
 </body>
