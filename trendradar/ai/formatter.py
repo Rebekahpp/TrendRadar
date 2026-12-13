@@ -6,8 +6,169 @@ AI 分析结果格式化模块
 """
 
 import html as html_lib
+import os
 import re
+from urllib.parse import quote
 from .analyzer import AIAnalysisResult
+
+AI_RADAR_DASHBOARD_URL = os.environ.get(
+    "AI_RADAR_DASHBOARD_URL", "https://content.orbitlogic.dev"
+).rstrip("/")
+
+
+def _clean_for_url(text: str) -> str:
+    """清理 Markdown 修饰符与多余空白，生成适合 URL 透传的纯文本"""
+    if not text:
+        return ""
+    s = re.sub(r"^[#>\-\*\s]+", "", text, flags=re.M)
+    s = s.replace("**", "").replace("__", "").replace("`", "")
+    s = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _truncate_chars(text: str, max_chars: int) -> str:
+    text = (text or "").strip()
+    if len(text) <= max_chars:
+        return text
+    return text[: max_chars - 1].rstrip() + "…"
+
+
+def _build_feishu_write_url(topic: str, context: str = "", source: str = "feishu_ai_hotspot") -> str:
+    clean_topic = _truncate_chars(_clean_for_url(topic), 64)
+    clean_ctx = _truncate_chars(_clean_for_url(context), 180)
+    return (
+        f"{AI_RADAR_DASHBOARD_URL}/?action=write"
+        f"&source={quote(source, safe='')}"
+        f"&topic={quote(clean_topic, safe='')}"
+        f"&context={quote(clean_ctx, safe='')}"
+    )
+
+
+def _is_section_heading(line: str) -> str:
+    """如果是小节标题（如 ## 今日核心 / **值得关注** / 趋势洞察），返回标准化标题文本，否则返回空串"""
+    s = line.strip()
+    if not s:
+        return ""
+    m = re.match(r"^#{1,4}\s+(.+)$", s)
+    if m:
+        return _clean_for_url(m.group(1))
+    m2 = re.match(r"^\*\*([^*]{2,20})\*\*$", s)
+    if m2 and not re.match(r"^\d+\.", m2.group(1).strip()):
+        return m2.group(1).strip()
+    if s in ("今日核心", "值得关注", "趋势洞察", "行动建议"):
+        return s
+    return ""
+
+
+def _parse_numbered_item_title(line: str) -> str:
+    """匹配类似 '1. OpenAI 发布 Sora 2' 或 '**1. 标题**' 或 '1. **标题**'，返回标题；不匹配返回空串"""
+    s = line.strip()
+    m = re.match(r"^(?:\*\*)?(\d+)\.\s+(.+)$", s)
+    if not m:
+        return ""
+    title = _clean_for_url(m.group(2))
+    return title if len(title) >= 4 else ""
+
+
+def _inject_feishu_write_links(formatted_text: str):
+    """在飞书 AI 热点分析正文中内嵌直达工作台开写的 Markdown 链接。
+    返回 (enriched_text, core_topic, core_context)
+    """
+    if not formatted_text:
+        return formatted_text, "", ""
+
+    raw_lines = formatted_text.splitlines()
+    out_lines = []
+    current_section = ""
+    core_buf = []
+    core_link_inserted = False
+
+    in_item = False
+    item_title = ""
+    item_body = []
+    item_count = 0
+    max_item_links = 6
+
+    def flush_item():
+        nonlocal in_item, item_title, item_body, item_count
+        if not in_item:
+            return
+        if item_title and item_count < max_item_links:
+            ctx_parts = [item_title] + [x for x in item_body if x.strip()]
+            url = _build_feishu_write_url(
+                item_title,
+                " ".join(ctx_parts),
+                source="feishu_ai_item",
+            )
+            trailing_blanks = []
+            while out_lines and not out_lines[-1].strip():
+                trailing_blanks.append(out_lines.pop())
+            out_lines.append(f"✍️ [就写这条 · 进入写作工作台 →]({url})")
+            out_lines.extend(trailing_blanks)
+            item_count += 1
+        in_item = False
+        item_title = ""
+        item_body = []
+
+    def flush_core_link():
+        nonlocal core_link_inserted
+        if core_link_inserted or not core_buf:
+            return
+        core_text = " ".join(core_buf).strip()
+        if len(core_text) >= 12:
+            first_sent = re.split(r"[。！？!?]", _clean_for_url(core_text))[0].strip()
+            topic_seed = first_sent if len(first_sent) >= 8 else _clean_for_url(core_text)
+            url = _build_feishu_write_url(
+                topic_seed,
+                core_text,
+                source="feishu_ai_core",
+            )
+            trailing_blanks = []
+            while out_lines and not out_lines[-1].strip():
+                trailing_blanks.append(out_lines.pop())
+            out_lines.append(f"🚀 [按今日核心态势直接开写 →]({url})")
+            out_lines.extend(trailing_blanks)
+            core_link_inserted = True
+
+    for line in raw_lines:
+        heading = _is_section_heading(line)
+        if heading:
+            flush_item()
+            if current_section == "今日核心":
+                flush_core_link()
+            current_section = heading
+            out_lines.append(line)
+            continue
+
+        num_title = _parse_numbered_item_title(line)
+        if num_title:
+            flush_item()
+            if current_section == "今日核心":
+                flush_core_link()
+            in_item = True
+            item_title = num_title
+            item_body = []
+            out_lines.append(line)
+            continue
+
+        if in_item:
+            if line.strip():
+                item_body.append(line.strip())
+            out_lines.append(line)
+        else:
+            if current_section == "今日核心" and line.strip():
+                core_buf.append(line.strip())
+            out_lines.append(line)
+
+    flush_item()
+    if current_section == "今日核心":
+        flush_core_link()
+
+    core_text_full = _clean_for_url(" ".join(core_buf)) if core_buf else _clean_for_url(formatted_text)
+    first_sent = re.split(r"[。！？!?]", core_text_full)[0].strip() if core_text_full else "今日 AI 热点分析"
+    global_topic = first_sent if len(first_sent) >= 8 else (core_text_full or "今日 AI 热点分析")
+    return "\n".join(out_lines), global_topic, core_text_full
 
 
 def _escape_html(text: str) -> str:
@@ -115,16 +276,23 @@ def render_ai_analysis_markdown(result: AIAnalysisResult) -> str:
 
 
 def render_ai_analysis_feishu(result: AIAnalysisResult) -> str:
-    """渲染为飞书卡片 Markdown 格式"""
+    """渲染为飞书卡片 Markdown 格式（含直达内容工作台一键开写链接）"""
     if not result.success:
         if result.skipped:
             return f"ℹ️ {result.error}"
         return f"⚠️ AI 分析失败: {result.error}"
 
     lines = ["**✨ AI 热点分析**", ""]
+    global_topic = ""
+    global_ctx = ""
 
     if result.core_trends:
-        lines.extend(["**核心热点态势**", _format_list_content(result.core_trends), ""])
+        formatted_core = _format_list_content(result.core_trends)
+        try:
+            formatted_core, global_topic, global_ctx = _inject_feishu_write_links(formatted_core)
+        except Exception:
+            pass
+        lines.extend(["**核心热点态势**", formatted_core, ""])
 
     if result.sentiment_controversy:
         lines.extend(
@@ -147,7 +315,25 @@ def render_ai_analysis_feishu(result: AIAnalysisResult) -> str:
     if result.standalone_summaries:
         summaries_text = _format_standalone_summaries(result.standalone_summaries)
         if summaries_text:
-            lines.extend(["**独立源点速览**", summaries_text])
+            lines.extend(["**独立源点速览**", summaries_text, ""])
+
+    try:
+        if not global_topic:
+            fallback_src = result.outlook_strategy or result.signals or result.rss_insights or "今日 AI 热点分析"
+            global_ctx = _clean_for_url(fallback_src)
+            global_topic = _truncate_chars(global_ctx, 50) or "今日 AI 热点分析"
+        global_write_url = _build_feishu_write_url(global_topic, global_ctx, source="feishu_ai_footer")
+        lines.extend([
+            "---",
+            "**✍️ 一键进入内容写作工作台**",
+            (
+                f"🚀 [按今日热点直接开写 →]({global_write_url})"
+                f"  ｜  🧩 [跨资讯框架提案]({AI_RADAR_DASHBOARD_URL}/?view=frameworks)"
+                f"  ｜  📊 [内容生产线]({AI_RADAR_DASHBOARD_URL}/?view=analysis)"
+            ),
+        ])
+    except Exception:
+        pass
 
     return "\n".join(lines)
 
