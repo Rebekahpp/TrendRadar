@@ -3944,6 +3944,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         topic = body.get("topic", "")
         analysis_file = body.get("analysis_file", "")
         project_id = body.get("project_id")
+        writer_model = (body.get("writer_model") or "").strip() or None
 
         if not isinstance(selected_insights, list):
             self._json({"error": "selected_insights must be an array"})
@@ -4022,6 +4023,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 )
                 article = generate_article(
                     analysis,
+                    model=writer_model,
                     extra_points=extra_points,
                     verification_pack=verification_pack or None,
                 )
@@ -4835,6 +4837,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         review_file = body.get("review_file", "")
         project_id = body.get("project_id")
         extra_instructions = body.get("extra_instructions", [])
+        writer_model = (body.get("writer_model") or "").strip() or None
 
         if not article_file or not os.path.exists(article_file):
             self._json({"error": "article_file not found"})
@@ -4870,8 +4873,11 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     article_content=content,
                     review=review,
                     article_title=title,
+                    model=writer_model,
                     extra_instructions=extra_instructions if extra_instructions else None,
                     verification_pack=verification_pack or None,
+                    max_length=4800,
+                    defluff_on_oversize=True,
                 )
                 revised_path = save_revised_article(result, article_file)
 

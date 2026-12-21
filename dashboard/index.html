@@ -2933,6 +2933,7 @@ async function _doReviseArticle(articleFile, reviewFile, projectId, extraInstruc
       article_file: articleFile,
       review_file: reviewFile,
       project_id: projectId || (_currentAnalysisData ? _currentAnalysisData._project_id : null),
+      writer_model: (typeof _getSelectedWriterModel === 'function' ? _getSelectedWriterModel() : '')
     };
     if (extraInstructions && extraInstructions.length > 0) body.extra_instructions = extraInstructions;
     var resp = await fetch('/api/revise-article', {
@@ -5379,7 +5380,8 @@ function startArticleFromSelected() {
     topic: topic,
     selected_insights: selectedInsights,
     extra_points: _customPoints.slice(),
-    project_id: _currentAnalysisData._project_id || null
+    project_id: _currentAnalysisData._project_id || null,
+    writer_model: (typeof _getSelectedWriterModel === 'function' ? _getSelectedWriterModel() : '')
   };
   fetch('/api/generate-article', {
     method: 'POST',
@@ -10139,9 +10141,17 @@ function _renderFourLayerStoryboard(data) {
   }
 
   // 底部行动栏
+  var curWriterModel = (typeof _getSelectedWriterModel === 'function' ? _getSelectedWriterModel() : '');
   h += '<div style="padding:12px 18px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">' +
     '<span style="font-size:11.5px;color:#64748b">✅ 骨架由 ' + escapeHtml(outline.synthesized_by || 'Opus') + ' 提纯（' + escapeHtml(outline.synthesized_at || '') + '）· 所有改动失焦自动保存</span>' +
-    '<button type="button" class="btn btn-primary" style="font-size:13.5px;padding:9px 22px;font-weight:800;background:linear-gradient(135deg,#10b981,#059669);border:none;border-radius:9px;box-shadow:0 3px 12px rgba(16,185,129,0.35)" onclick="startArticleFromFourLayerOutline()">✍️ 按这版 4 层骨架成稿</button>' +
+    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+      '<select id="outline-writer-model-select" onchange="_setSelectedWriterModel(this.value)" title="选择主写稿模型（默认 Claude Opus 5.5，可一键切换 GPT-6.3-astra 深度去铺垫）" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;font-weight:700;color:#1e293b;background:#fff;cursor:pointer">' +
+        '<option value=""' + (!curWriterModel ? ' selected' : '') + '>✍️ Claude Opus 5.5（默认主力）</option>' +
+        '<option value="gpt-6.3-astra"' + (curWriterModel === 'gpt-6.3-astra' ? ' selected' : '') + '>⚡ GPT-6.3-astra（深度去铺垫）</option>' +
+        '<option value="claude-sonnet-5"' + (curWriterModel === 'claude-sonnet-5' ? ' selected' : '') + '>🚀 Claude Sonnet 5（高速省流）</option>' +
+      '</select>' +
+      '<button type="button" class="btn btn-primary" style="font-size:13.5px;padding:9px 22px;font-weight:800;background:linear-gradient(135deg,#10b981,#059669);border:none;border-radius:9px;box-shadow:0 3px 12px rgba(16,185,129,0.35)" onclick="startArticleFromFourLayerOutline()">✍️ 按这版 4 层骨架成稿</button>' +
+    '</div>' +
   '</div>';
 
   h += '</div>';
@@ -10304,13 +10314,15 @@ function startArticleFromFourLayerOutline() {
     if (mIns) selectedInsights.push(Object.assign({}, mIns, {_from: mName}));
   }
 
+  var selectedWriter = (typeof _getSelectedWriterModel === 'function' ? _getSelectedWriterModel() : '');
   var payload = {
     topic: title,
     analysis_file: _currentAnalysisData._file || '',
     four_layer_outline: out,
     selected_insights: selectedInsights,
     extra_points: (_customPoints || []).slice(),
-    project_id: _currentAnalysisData._project_id || null
+    project_id: _currentAnalysisData._project_id || null,
+    writer_model: selectedWriter
   };
   fetch('/api/generate-article', {
     method: 'POST',
@@ -10332,6 +10344,16 @@ function startArticleFromFourLayerOutline() {
     alert('请求失败: ' + (err.message || err));
   });
 }
+
+// ── 全局主写稿模型偏好（支持 Claude Opus 5.5 / GPT-6.3-astra / Sonnet 5 随时切换）──
+window._getSelectedWriterModel = function() {
+  try { return (localStorage.getItem('ai_radar_writer_model') || '').trim(); } catch (e) { return ''; }
+};
+window._setSelectedWriterModel = function(val) {
+  try { localStorage.setItem('ai_radar_writer_model', (val || '').trim()); } catch (e) {}
+  var label = val === 'gpt-6.3-astra' ? 'GPT-6.3-astra（深度去铺垫）' : (val === 'claude-sonnet-5' ? 'Claude Sonnet 5（高速省流）' : 'Claude Opus 5.5（默认主力）');
+  if (window.__toast) window.__toast('✍️ 主写模型已切换为：' + label, 'info');
+};
 
 // ── 超 30 天自动打入冷宫（手动触发）──
 async function _sweepStaleToColdPalace() {
