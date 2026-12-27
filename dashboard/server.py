@@ -2627,7 +2627,7 @@ def list_analyses():
     conn = _workflow_conn()
     conn.row_factory = sqlite3.Row
     all_projs = conn.execute(
-        "SELECT id, stage, analysis_file, article_file, article_title, topic, created_at FROM projects").fetchall()
+        "SELECT id, stage, analysis_file, article_file, article_title, topic, created_at, notes FROM projects").fetchall()
     conn.close()
 
     path_lookup: dict = {}      # exact analysis_file → row
@@ -2733,6 +2733,8 @@ def list_analyses():
             ts = datetime.fromisoformat(p["created_at"]).timestamp()
         except Exception:
             pass
+        p_notes = p["notes"] or ""
+        is_dictation = ('"source": "dictation"' in p_notes) or ('"source":"dictation"' in p_notes)
         results.append({
             "file": p["analysis_file"] or None,
             "topic": p["article_title"] or p["topic"],
@@ -2741,6 +2743,7 @@ def list_analyses():
             "timestamp": ts,
             "stage": p["stage"],
             "project_id": p["id"],
+            "is_dictation": is_dictation,
         })
     results.sort(key=lambda r: r.get("timestamp") or 0, reverse=True)
 
@@ -3160,12 +3163,261 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._article_chat_revise(body)
         elif path == "/api/article-rollback":
             self._article_rollback_version(body)
+        elif path == "/api/dictation/transcribe":
+            self._dictation_transcribe(body)
+        elif path == "/api/dictation/extract":
+            self._dictation_extract(body)
+        elif path == "/api/dictation/generate":
+            self._dictation_generate(body)
         elif path == "/api/login":
             self._handle_login(body)
         elif path == "/api/logout":
             self._handle_logout(body)
         else:
             self.send_error(404)
+
+    def _dictation_transcribe(self, body):
+        """Transcribe uploaded or recorded audio (supports 512KB chunked upload or single data_url)."""
+        import base64 as _b64
+
+        global _DICTATION_UPLOAD_LOCK, _DICTATION_UPLOAD_CHUNKS
+        if "_DICTATION_UPLOAD_LOCK" not in globals():
+            _DICTATION_UPLOAD_LOCK = threading.Lock()
+            _DICTATION_UPLOAD_CHUNKS = {}
+
+        try:
+            from article.dictation_writer import transcribe_audio_bytes
+
+            upload_id = str(body.get("upload_id") or "").strip()[:64]
+            filename = str(body.get("filename") or "").strip()[:120]
+            mime_type = str(body.get("mime_type") or "").strip()[:80]
+            raw_bytes = None
+
+            if upload_id and "chunk_b64" in body:
+                try:
+                    chunk_index = int(body.get("chunk_index", 0))
+                    total_chunks = int(body.get("total_chunks", 1))
+                except (TypeError, ValueError):
+                    self._json({"error": "无效的分片参数"})
+                    return
+                if total_chunks < 1 or total_chunks > 60 or chunk_index < 0 or chunk_index >= total_chunks:
+                    self._json({"error": "音频分片数量超出允许范围（最大约 20MB）"})
+                    return
+                try:
+                    chunk_bytes = _b64.b64decode(str(body.get("chunk_b64") or ""), validate=False)
+                except Exception:
+                    self._json({"error": "音频分片 base64 解码失败"})
+                    return
+
+                now_ts = time.time()
+                with _DICTATION_UPLOAD_LOCK:
+                    stale = [k for k, v in _DICTATION_UPLOAD_CHUNKS.items() if now_ts - v.get("ts", 0) > 180]
+                    for k in stale:
+                        _DICTATION_UPLOAD_CHUNKS.pop(k, None)
+                    entry = _DICTATION_UPLOAD_CHUNKS.setdefault(
+                        upload_id,
+                        {"ts": now_ts, "mime": mime_type, "filename": filename, "total": total_chunks, "chunks": {}, "bytes": 0},
+                    )
+                    entry["ts"] = now_ts
+                    if mime_type:
+                        entry["mime"] = mime_type
+                    if filename:
+                        entry["filename"] = filename
+                    prev = entry["chunks"].get(chunk_index)
+                    if prev is not None:
+                        entry["bytes"] -= len(prev)
+                    entry["chunks"][chunk_index] = chunk_bytes
+                    entry["bytes"] += len(chunk_bytes)
+                    if entry["bytes"] > 20 * 1024 * 1024:
+                        _DICTATION_UPLOAD_CHUNKS.pop(upload_id, None)
+                        self._json({"error": "音频超过 20MB 上限，请分段录音或上传"})
+                        return
+                    if len(entry["chunks"]) < total_chunks:
+                        self._json({
+                            "ok": True,
+                            "partial": True,
+                            "received": len(entry["chunks"]),
+                            "total": total_chunks,
+                        })
+                        return
+                    # All chunks received: assemble & remove from memory buffer
+                    _DICTATION_UPLOAD_CHUNKS.pop(upload_id, None)
+                    raw_bytes = b"".join(entry["chunks"][i] for i in range(total_chunks))
+                    mime_type = entry["mime"] or mime_type
+                    filename = entry["filename"] or filename
+            else:
+                data_url = str(body.get("data_url") or "").strip()
+                if not data_url:
+                    self._json({"error": "请上传音频文件或录音内容"})
+                    return
+                m = re.match(r"^data:([^;]+)(?:;[^,]+)*;base64,(.+)$", data_url, flags=re.I | re.S)
+                if m:
+                    mime_type = mime_type or m.group(1).strip()
+                    b64_payload = m.group(2)
+                else:
+                    b64_payload = data_url
+                try:
+                    raw_bytes = _b64.b64decode(b64_payload, validate=False)
+                except Exception:
+                    self._json({"error": "音频 base64 解码失败"})
+                    return
+
+            res = transcribe_audio_bytes(raw_bytes, mime_type=mime_type, filename=filename)
+            _audit(self._audit_actor(), "dictation.transcribe", target=filename or mime_type or "audio",
+                   detail=f"bytes={res.get('bytes', 0)} model={res.get('model', '')} chars={len(res.get('transcript', ''))}")
+            self._json({"ok": True, **res})
+        except Exception as e:
+            self._json({"error": _safe_err(e)})
+
+    def _dictation_extract(self, body):
+        """Step 1: Extract concise thesis, key points, locked original quotes, and cut filler."""
+        try:
+            text = _cap_llm_input(str(body.get("text") or "").strip(), _LLM_TEXT_MAX)
+            title_hint = str(body.get("title_hint") or "").strip()[:120]
+            model = str(body.get("model") or "").strip()[:80]
+            if len(text) < 10:
+                self._json({"error": "口述文字太短，请至少输入 10 个字以上的观点"})
+                return
+            from article.dictation_writer import extract_dictation_skeleton
+            sk = extract_dictation_skeleton(text, user_title_hint=title_hint, model=model)
+            _audit(self._audit_actor(), "dictation.extract", target=sk.get("suggested_title", "")[:80],
+                   detail=f"chars={len(text)} points={len(sk.get('key_points') or [])}")
+            self._json({"ok": True, "skeleton": sk})
+        except Exception as e:
+            self._json({"error": _safe_err(e)})
+
+    def _dictation_generate(self, body):
+        """Step 2 / Express 1-Click: Turn spoken dictation into a formatted article in human_review."""
+        text = _cap_llm_input(str(body.get("text") or "").strip(), _LLM_TEXT_MAX)
+        if len(text) < 10:
+            self._json({"error": "口述文字太短，请至少输入 10 个字以上的观点"})
+            return
+
+        skeleton = body.get("skeleton") if isinstance(body.get("skeleton"), dict) else None
+        tier = str(body.get("tier") or "column_short").strip()
+        writer_model = str(body.get("writer_model") or "").strip()
+        template = str(body.get("template") or "").strip()
+        title_hint = str(body.get("title_hint") or "").strip()[:120]
+        enrich_from_corpus = bool(body.get("enrich_from_corpus"))
+
+        seed_title = (
+            title_hint
+            or (str(skeleton.get("suggested_title") or "").strip() if skeleton else "")
+            or re.sub(r"\s+", " ", text)[:28]
+        )
+        seed_topic = f"🎙️ {seed_title}"
+        pid = _create_project(seed_topic, analysis_file="")
+        _update_project(pid, stage="writing")
+        _add_project_event(pid, "dictation_started", f"口述成文启动（档位={tier}，模型={writer_model or 'auto'}）")
+
+        job_id = f"dict_{int(time.time() * 1000)}"
+        _running_jobs[job_id] = {
+            "status": "running",
+            "type": "dictation",
+            "topic": seed_topic,
+            "project_id": pid,
+            "step": "writing" if skeleton else "extracting",
+        }
+        actor = self._audit_actor()
+
+        def run():
+            try:
+                from article.dictation_writer import save_dictation_article, write_dictation_article
+
+                snippets = None
+                if enrich_from_corpus or tier == "deep_expand":
+                    try:
+                        recent = get_ai_filtered(None, "7") or []
+                        tokens = set(re.findall(r"[A-Za-z][A-Za-z0-9._-]{2,}|[\u4e00-\u9fff]{2,4}", text[:600]))
+                        scored = []
+                        for item in recent:
+                            if not isinstance(item, dict):
+                                continue
+                            it_title = str(item.get("title") or "")
+                            if not it_title:
+                                continue
+                            score = sum(1 for tok in tokens if tok in it_title)
+                            if score > 0:
+                                scored.append((score, item))
+                        scored.sort(key=lambda x: x[0], reverse=True)
+                        snippets = [
+                            {
+                                "title": it.get("title", ""),
+                                "url": it.get("url", ""),
+                                "platform": it.get("platform", it.get("source", "")),
+                            }
+                            for _, it in scored[:6]
+                        ]
+                    except Exception:
+                        snippets = None
+
+                res = write_dictation_article(
+                    raw_text=text,
+                    skeleton=skeleton,
+                    tier=tier,
+                    writer_model=writer_model,
+                    template=template,
+                    title_hint=title_hint,
+                    corpus_snippets=snippets,
+                )
+                md_path, html_path = save_dictation_article(res, articles_dir=ARTICLES_STORE)
+
+                notes_payload = {
+                    "source": "dictation",
+                    "tier": res["tier"],
+                    "tier_label": res.get("tier_label", ""),
+                    "template": res["template"],
+                    "metric_preset": res.get("metric_preset", "short"),
+                    "model": res["model"],
+                    "skeleton": res["skeleton"],
+                    "raw_transcript": text[:10000],
+                }
+                _update_project(
+                    pid,
+                    stage="human_review",
+                    topic=res["title"],
+                    article_file=md_path,
+                    article_title=res["title"],
+                    notes=json.dumps(notes_payload, ensure_ascii=False),
+                )
+                _ensure_initial_revision(pid, md_path)
+                _add_project_event(
+                    pid,
+                    "dictation_done",
+                    f"口述成稿完成（{res['word_count']}字 · {res['template']} · {res['model']}）: {res['title']}",
+                )
+                _audit(actor, "dictation.generate", target=f"pid={pid}",
+                       detail=f"tier={res['tier']} words={res['word_count']} template={res['template']}")
+
+                _running_jobs[job_id] = {
+                    "status": "done",
+                    "type": "dictation",
+                    "topic": res["title"],
+                    "project_id": pid,
+                    "file": md_path,
+                    "html_file": html_path,
+                    "result": {
+                        "title": res["title"],
+                        "word_count": res["word_count"],
+                        "tier": res["tier"],
+                        "template": res["template"],
+                        "model": res["model"],
+                        "skeleton": res["skeleton"],
+                    },
+                }
+            except Exception as exc:
+                _running_jobs[job_id] = {
+                    "status": "error",
+                    "type": "dictation",
+                    "error": _safe_err(exc),
+                    "topic": seed_topic,
+                    "project_id": pid,
+                }
+                _update_project(pid, stage="failed")
+                _add_project_event(pid, "dictation_failed", str(exc)[:400])
+
+        threading.Thread(target=run, daemon=True).start()
+        self._json({"ok": True, "job_id": job_id, "project_id": pid, "status": "started"})
 
     def _ingest_curated_links(self, body):
         """Ingest one or more curated URLs (or pasted WeChat group chat text)."""

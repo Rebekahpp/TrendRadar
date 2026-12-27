@@ -1751,6 +1751,7 @@ button { font-family: inherit; }
             <span class="search-icon">&#128269;</span>
             <input type="text" id="search" placeholder="搜索关键词...">
           </div>
+          <button class="btn" id="dictation-open-btn" onclick="openDictationModal()" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;border:none;font-weight:700;box-shadow:0 2px 8px rgba(15,118,110,0.25)">🎙️ 口述成文</button>
           <button class="btn btn-primary" id="curated-ingest-btn" onclick="openCuratedModal()">+ 投喂链接</button>
           <button class="btn" onclick="loadAll()">&#8635; 刷新</button>
         </div>
@@ -3346,15 +3347,17 @@ async function useImage(idx, imagePath) {
   }
 }
 
-async function formatForWechat(articleFile) {
+async function formatForWechat(articleFile, optTemplate) {
   if (!articleFile) { alert('没有文章文件'); return; }
+  var sel = document.getElementById('wechat-tmpl-select');
+  var tmpl = optTemplate || (sel ? sel.value : 'auto') || 'auto';
   var area = document.getElementById('wechat-preview-area');
   if (area) area.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted)">正在生成公众号排版...</div>';
   try {
     var resp = await fetch('/api/format-article', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ article_file: articleFile, template: 'wechat_tech' })
+      body: JSON.stringify({ article_file: articleFile, template: tmpl })
     });
     var data = await resp.json();
     if (data.html) {
@@ -3420,26 +3423,45 @@ async function copyWechatHtml(htmlFile) {
 async function formatArticle(filepath, template) {
   var preview = document.getElementById('format-preview');
   if (!preview) return;
-  preview.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted)">排版中...</div>';
+  var reqTmpl = template || 'auto';
+  preview.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted)">正在渲染公众号排版预览...</div>';
   try {
     var resp = await fetch('/api/format-article', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ article_file: filepath, template: template })
+      body: JSON.stringify({ article_file: filepath, template: reqTmpl })
     });
     var data = await resp.json();
     if (data.html) {
+      var activeTmpl = data.template || reqTmpl;
+      var tmplChoices = [
+        { id: 'note', label: '🍃 口述随笔' },
+        { id: 'opinion', label: '💜 观点评论' },
+        { id: 'analysis', label: '📘 深度分析' },
+        { id: 'report', label: '📗 实录纪实' },
+        { id: 'flash', label: '📙 快讯速递' }
+      ];
+      var pillsHtml = tmplChoices.map(function(tc) {
+        var on = (tc.id === activeTmpl);
+        return '<button type="button" class="btn" style="font-size:11px;padding:3px 9px;' +
+          (on ? 'background:#0f766e;color:#fff;border-color:#0f766e;font-weight:700' : 'background:#fff;color:#475569;border-color:#cbd5e1') +
+          '" onclick="formatArticle(\'' + escapeJs(filepath) + '\',\'' + tc.id + '\')">' + tc.label + '</button>';
+      }).join('');
       preview.innerHTML =
-        '<div style="border:1px solid var(--border);border-radius:8px;overflow:hidden">' +
-        '<div style="padding:10px 16px;background:var(--bg);border-bottom:1px solid var(--border-light);display:flex;justify-content:space-between;align-items:center">' +
-        '<span style="font-size:13px;font-weight:600">排版预览 — ' + escapeHtml(template) + '</span>' +
-        '<button class="btn btn-primary" onclick="copyFormattedHTML()">&#128203; 复制排版 HTML（粘贴到公众号编辑器）</button>' +
+        '<div style="border:1px solid #99f6e4;border-radius:10px;overflow:hidden;box-shadow:0 4px 18px rgba(15,23,42,0.06)">' +
+        '<div style="padding:10px 14px;background:linear-gradient(135deg,#f0fdfa,#f8fafc);border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
+        '<span style="font-size:12.5px;font-weight:700;color:#0f172a">📱 公众号排版预览</span>' +
+        pillsHtml +
         '</div>' +
-        '<div id="formatted-html-content" style="padding:20px;background:#fff;max-height:700px;overflow-y:auto">' +
+        '<button class="btn btn-primary" style="font-size:11.5px;background:#0f766e;border-color:#0f766e" onclick="copyFormattedHTML()">📋 复制富文本 HTML（直接粘贴公众号）</button>' +
+        '</div>' +
+        '<div id="formatted-html-content" style="padding:22px;background:#fff;max-height:720px;overflow-y:auto">' +
         data.html +
         '</div>' +
         '</div>';
       window._lastFormattedHTML = data.html;
+      try { preview.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (se) {}
     } else {
       preview.innerHTML = '<div style="padding:20px;color:var(--red)">排版失败: ' + escapeHtml(data.error || '未知错误') + '</div>';
     }
@@ -3691,11 +3713,15 @@ async function loadAIAnalysis() {
         var tStageLabel = stageLabels[tStage] || tStage;
         var tColor = oColors[tStage] || '#6b7280';
         var tDate = tItem.timestamp ? new Date(tItem.timestamp * 1000).toLocaleDateString('zh-CN', {month:'numeric', day:'numeric'}) : '';
+        var dictBadge = tItem.is_dictation
+          ? '<span style="background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;white-space:nowrap">🎙️口述</span>'
+          : '';
         html += '<div class="pipeline-list-item pipeline-topic-tab' + (isActive ? ' active' : '') + '" data-tab-idx="' + ti + '" data-project-id="' + (tItem.project_id || '') + '" onclick="_switchPipelineTab(' + ti + ')">' +
           '<div class="pli-meta"><span class="pli-stage" style="background:' + tColor + '18;color:' + tColor + '">' + tStageIcon + ' ' + tStageLabel + '</span>' +
+          dictBadge +
           '<span class="pli-date">' + tDate + '</span></div>' +
           '<div class="pli-title">' + escapeHtml(tItem.topic || '未命名') + '</div>' +
-          '<div class="pli-stats">💡 ' + (tItem.total_insights || 0) + ' 洞察 · ' + (tItem.models_succeeded || 0) + '/4 模型</div>' +
+          '<div class="pli-stats">' + (tItem.is_dictation ? '🎙️ 口述提纯小文章' : ('💡 ' + (tItem.total_insights || 0) + ' 洞察 · ' + (tItem.models_succeeded || 0) + '/4 模型')) + '</div>' +
           '</div>';
       }
       html += '</div>';
@@ -4662,6 +4688,51 @@ async function _loadStageContentForProject(container, pid, stage) {
         } catch(re) {}
       }
 
+      // 🎙️ 若为「口述成文」稿件，在正文上方渲染精简可折叠的「口述观点提纯对照卡」，并自动适配短评字数标尺
+      var _dictMeta = null;
+      try {
+        var _rawNotes = (proj.notes || '').trim();
+        if (_rawNotes.charAt(0) === '{') {
+          var _parsedNotes = JSON.parse(_rawNotes);
+          if (_parsedNotes && _parsedNotes.source === 'dictation') _dictMeta = _parsedNotes;
+        }
+      } catch (dme) {}
+      window._overrideMetricPreset = (_dictMeta && _dictMeta.metric_preset) ? _dictMeta.metric_preset : null;
+      if (_dictMeta) {
+        var _dSk = _dictMeta.skeleton || {};
+        var _dQuotes = Array.isArray(_dSk.preserved_quotes) ? _dSk.preserved_quotes : [];
+        var _dFluff = Array.isArray(_dSk.removed_fluff) ? _dSk.removed_fluff : [];
+        var _dTmpl = _dictMeta.template || 'note';
+        stageHtml += '<div style="margin-top:10px;border:1px solid #99f6e4;border-radius:10px;background:linear-gradient(135deg,#f0fdfa,#f8fafc);padding:10px 14px;font-size:12.5px">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">' +
+            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;flex:1">' +
+              '<span style="background:#0f766e;color:#fff;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap">🎙️ 口述提纯成稿</span>' +
+              (_dictMeta.tier_label ? '<span style="color:#0f766e;font-weight:700;font-size:11.5px">' + escapeHtml(_dictMeta.tier_label) + '</span>' : '') +
+              (_dSk.core_thesis ? '<span style="color:#0f172a;font-weight:600">🎯 ' + escapeHtml(_dSk.core_thesis) + '</span>' : '') +
+            '</div>' +
+            '<button type="button" class="btn" style="font-size:11.5px;padding:4px 10px;background:#fff;color:#0f766e;border-color:#5eead4;font-weight:700;flex-shrink:0" onclick="formatArticle(\'' + escapeJs(proj.article_file) + '\',\'' + escapeJs(_dTmpl) + '\')">🎨 预览「口述随笔」排版</button>' +
+          '</div>';
+        stageHtml += '<details style="margin-top:7px"><summary style="cursor:pointer;font-size:11.5px;color:#0f766e;font-weight:600;user-select:none">展开对照：保留的原话金句（' + _dQuotes.length + '）· 已剔除啰嗦（' + _dFluff.length + '）· 原始口述稿</summary>' +
+          '<div style="margin-top:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px">';
+        if (_dQuotes.length) {
+          stageHtml += '<div style="background:#fff;border:1px solid #ccfbf1;border-radius:8px;padding:8px 10px"><div style="font-size:11px;font-weight:700;color:#0f766e;margin-bottom:4px">🔒 锁定保留的原话锐度</div>' +
+            _dQuotes.map(function(q) { return '<div style="font-size:11.5px;color:#1e293b;margin-bottom:3px;line-height:1.5">• 「' + escapeHtml(q) + '」</div>'; }).join('') +
+            '</div>';
+        }
+        if (_dFluff.length) {
+          stageHtml += '<div style="background:#fff;border:1px solid #fde68a;border-radius:8px;padding:8px 10px"><div style="font-size:11px;font-weight:700;color:#b45309;margin-bottom:4px">✂️ 已自动砍掉的废话与绕圈</div>' +
+            _dFluff.map(function(r) { return '<div style="font-size:11.5px;color:#475569;margin-bottom:3px;line-height:1.5">• ' + escapeHtml(r) + '</div>'; }).join('') +
+            '</div>';
+        }
+        stageHtml += '</div>';
+        if (_dictMeta.raw_transcript) {
+          stageHtml += '<div style="margin-top:8px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px">' +
+            '<div style="font-size:11px;font-weight:700;color:#64748b;margin-bottom:4px">📜 原始口述逐字稿（便于核对专有名词与原意）</div>' +
+            '<div style="max-height:140px;overflow-y:auto;font-size:11.5px;color:#475569;line-height:1.65;white-space:pre-wrap">' + escapeHtml(_dictMeta.raw_transcript) + '</div></div>';
+        }
+        stageHtml += '</details></div>';
+      }
+
       // 双栏：左文章(可编辑，顶部信息自然滚走不挡视野) + 右侧栏(独立 sticky 固定常驻)
       var _focusReader = localStorage.getItem('ai-radar-focus-reader') === '1';
       stageHtml += '<button id="rrail-edge-pulltab" type="button" onclick="toggleRightRail()" title="展开右侧审校与发布面板" style="display:' + (_focusReader ? 'flex' : 'none') + ';position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:45;align-items:center;justify-content:center;gap:4px;padding:12px 6px;border-radius:10px 0 0 10px;border:1px solid #93c5fd;border-right:none;background:rgba(239,246,255,0.96);color:#1d4ed8;font-size:12px;font-weight:700;cursor:pointer;box-shadow:-2px 4px 14px rgba(37,99,235,0.16);writing-mode:vertical-rl;letter-spacing:2px;backdrop-filter:blur(6px)">📋 审校面板</button>';
@@ -5007,11 +5078,12 @@ async function _loadStageContentForProject(container, pid, stage) {
         stageHtml += '<button class="btn btn-primary btn-wechat-publish" style="font-size:13px;width:100%;padding:10px;background:#1d4ed8" onclick="_publishArticle(' + pid + ')">📤 一键推送到微信公众号草稿箱</button>';
       }
       stageHtml += '<button class="btn" style="font-size:12px;width:100%" onclick="reviewArticle(\'' + escapeJs(proj.article_file) + '\')">🤖 重新机审</button>';
-      stageHtml += '<button class="btn" style="font-size:12px;width:100%" onclick="formatArticle(\'' + escapeJs(proj.article_file) + '\',\'analysis\')">🎨 排版预览</button>';
+      stageHtml += '<button class="btn" style="font-size:12px;width:100%" onclick="formatArticle(\'' + escapeJs(proj.article_file) + '\',\'auto\')">🎨 排版预览（含口述随笔）</button>';
       stageHtml += '</div>';
 
       stageHtml += '</div>'; // 右栏结束
       stageHtml += '</div>'; // flex 双栏结束
+      stageHtml += '<div id="format-preview" style="margin-top:14px"></div>';
 
     // ===== 非审核阶段的文章展示（writing/ready/published）=====
     } else if (proj.article_file && stage !== 'analysis' && stage !== 'insights' && stage !== 'review' && stage !== 'human_review') {
@@ -5089,7 +5161,15 @@ async function _loadStageContentForProject(container, pid, stage) {
       stageHtml += '<div style="margin-top:12px;border:1px solid #e2e8f0;border-radius:10px;background:white;padding:14px">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">' +
         '<div style="font-size:13px;font-weight:700">📱 公众号排版</div>' +
-        '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+        '<select id="wechat-tmpl-select" onchange="formatForWechat(\'' + escapeJs(proj.article_file || '') + '\', this.value)" style="padding:3px 7px;border-radius:6px;border:1px solid #cbd5e1;font-size:11px;background:#fff;color:#334155;font-weight:600">' +
+          '<option value="auto" selected>✨ 自动匹配模板</option>' +
+          '<option value="note">🍃 口述随笔</option>' +
+          '<option value="opinion">💜 观点评论</option>' +
+          '<option value="analysis">📘 深度分析</option>' +
+          '<option value="report">📗 实录纪实</option>' +
+          '<option value="flash">📙 快讯速递</option>' +
+        '</select>' +
         '<button class="btn" style="font-size:11px" onclick="formatForWechat(\'' + escapeJs(proj.article_file || '') + '\')">🔄 生成/刷新排版</button>' +
         '<button class="btn btn-primary" style="font-size:11px" onclick="copyWechatHtml(\'' + escapeJs(htmlFile2) + '\')">📋 复制公众号HTML</button>';
       if (pid) {
@@ -9764,7 +9844,9 @@ function _formatDurationClock(sec) {
 function updateArticleLiveMetrics(mdText) {
   var src = (mdText != null) ? mdText : (window._currentRawMd || '');
   var m = _computePureArticleMetrics(src);
-  var presetKey = localStorage.getItem('ai-radar-target-preset') || 'column';
+  var presetKey = (window._overrideMetricPreset && _ARTICLE_TARGET_PRESETS[window._overrideMetricPreset])
+    ? window._overrideMetricPreset
+    : (localStorage.getItem('ai-radar-target-preset') || 'column');
   if (!_ARTICLE_TARGET_PRESETS[presetKey]) presetKey = 'column';
   var preset = _ARTICLE_TARGET_PRESETS[presetKey];
 
@@ -9843,6 +9925,7 @@ function updateArticleLiveMetrics(mdText) {
 }
 
 function onArticleTargetPresetChange(val) {
+  window._overrideMetricPreset = null;
   if (_ARTICLE_TARGET_PRESETS[val]) {
     localStorage.setItem('ai-radar-target-preset', val);
   }
@@ -10783,9 +10866,9 @@ setTimeout(function() { _loadOverviewFrameworkStrip(); }, 600);
     var action = (params.get('action') || '').trim();
     var view = (params.get('view') || '').trim();
     var topic = (params.get('topic') || '').trim();
-    var context = (params.get('context') || '').trim();
+    var context = (params.get('context') || params.get('text') || '').trim();
     var source = (params.get('source') || 'feishu').trim();
-    if ((action === 'write' && (topic || context)) || view) {
+    if ((action === 'write' && (topic || context)) || action === 'dictate' || view) {
       sessionStorage.setItem(DL_STORAGE_KEY, JSON.stringify({
         action: action,
         view: view,
@@ -10963,12 +11046,556 @@ setTimeout(function() { _loadOverviewFrameworkStrip(); }, 600);
       setTimeout(function() {
         window.openFeishuWriteModal(dl.topic || '', dl.context || '');
       }, 180);
+    } else if (dl.action === 'dictate') {
+      setTimeout(function() {
+        if (typeof window.openDictationModal === 'function') {
+          window.openDictationModal(dl.topic || '', dl.context || '');
+        }
+      }, 180);
     }
   };
 
   if (window._authReady) {
     setTimeout(window.__consumePendingDeepLink, 150);
   }
+})();
+
+// ── 🎙️ 口述成文快车道工作台（粘贴转写 + 网页直录 + 手机音频分片上传 + 双模式提纯成稿）──
+(function initDictationWorkbench() {
+  var _mediaRec = null;
+  var _mediaStream = null;
+  var _audioChunks = [];
+  var _recTimer = null;
+  var _recSec = 0;
+  var _speechRec = null;
+  var _currentSkeleton = null;
+  var _pollTimer = null;
+
+  function _fmtSec(s) {
+    var m = Math.floor(s / 60), r = s % 60;
+    return (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r;
+  }
+
+  function _stopMicCleanly() {
+    if (_recTimer) { clearInterval(_recTimer); _recTimer = null; }
+    try { if (_speechRec) { _speechRec.onend = null; _speechRec.stop(); } } catch (e) {}
+    _speechRec = null;
+    try {
+      if (_mediaRec && _mediaRec.state !== 'inactive') _mediaRec.stop();
+    } catch (e) {}
+    if (_mediaStream) {
+      try { _mediaStream.getTracks().forEach(function(t) { t.stop(); }); } catch (e) {}
+      _mediaStream = null;
+    }
+    var recBtn = document.getElementById('dict-mic-btn');
+    if (recBtn) {
+      recBtn.textContent = '🎙️ 点击网页录音';
+      recBtn.style.background = '#f0fdfa';
+      recBtn.style.color = '#0f766e';
+      recBtn.style.borderColor = '#5eead4';
+    }
+  }
+
+  function _updateCharCount() {
+    var ta = document.getElementById('dict-raw-textarea');
+    var lbl = document.getElementById('dict-char-count');
+    if (ta && lbl) {
+      var n = (ta.value || '').trim().length;
+      lbl.textContent = n + ' 字';
+    }
+  }
+
+  function _setStatus(msg, color) {
+    var el = document.getElementById('dict-status-bar');
+    if (!el) return;
+    if (!msg) { el.style.display = 'none'; el.textContent = ''; return; }
+    el.style.display = 'block';
+    el.textContent = msg;
+    el.style.color = color || '#0f766e';
+  }
+
+  async function _uploadAudioInChunks(blob, filename, mimeType) {
+    var CHUNK_SIZE = 512 * 1024; // 512KB per chunk -> immune to any 1MB reverse-proxy cap
+    var totalBytes = blob.size || 0;
+    if (totalBytes < 64) {
+      _setStatus('⚠️ 录音时间太短，没有采集到有效声音，请重新录制', '#b45309');
+      return;
+    }
+    if (totalBytes > 20 * 1024 * 1024) {
+      _setStatus('⚠️ 音频超过 20MB 上限，请分段上传或粘贴转写稿', '#b91c1c');
+      return;
+    }
+    var totalChunks = Math.max(1, Math.ceil(totalBytes / CHUNK_SIZE));
+    var uploadId = 'aud_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+    var normMime = mimeType || blob.type || 'audio/mp4';
+    var finalData = null;
+
+    for (var i = 0; i < totalChunks; i++) {
+      var start = i * CHUNK_SIZE;
+      var end = Math.min(totalBytes, start + CHUNK_SIZE);
+      var slice = blob.slice(start, end);
+      var b64 = await new Promise(function(resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function() {
+          var res = String(reader.result || '');
+          var idx = res.indexOf(',');
+          resolve(idx >= 0 ? res.slice(idx + 1) : res);
+        };
+        reader.onerror = function() { reject(new Error('读取音频分片失败')); };
+        reader.readAsDataURL(slice);
+      });
+
+      if (i < totalChunks - 1) {
+        _setStatus('⬆️ 正在上传音频分片 ' + (i + 1) + '/' + totalChunks + ' (' + Math.round(((i + 1) / totalChunks) * 100) + '%)…', '#1d4ed8');
+      } else {
+        _setStatus('🤖 音频上传完成，正在精准逐字转写（约 5–15 秒）…', '#0f766e');
+      }
+
+      var resp = await fetch('/api/dictation/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          upload_id: uploadId,
+          chunk_index: i,
+          total_chunks: totalChunks,
+          chunk_b64: b64,
+          mime_type: normMime,
+          filename: filename || 'recording.webm'
+        })
+      });
+      var d = await resp.json();
+      if (!d || d.error) {
+        throw new Error((d && d.error) || ('HTTP ' + resp.status));
+      }
+      if (!d.partial) finalData = d;
+    }
+
+    if (finalData && finalData.transcript) {
+      var ta = document.getElementById('dict-raw-textarea');
+      if (ta) {
+        var prev = (ta.value || '').trim();
+        ta.value = prev ? (prev + '\n\n' + finalData.transcript) : finalData.transcript;
+        _updateCharCount();
+        ta.focus();
+      }
+      _setStatus('✅ 语音转写完成（' + finalData.transcript.length + ' 字 · ' + (finalData.model || 'ASR') + '），可直接点下方按钮提纯成文', '#059669');
+      if (window.__toast) window.__toast('✅ 语音转写成功，已填入输入框', 'success');
+    } else {
+      throw new Error('后端未返回有效转写文字');
+    }
+  }
+
+  function _readEditedSkeleton() {
+    var box = document.getElementById('dict-skeleton-box');
+    if (!box || box.style.display === 'none' || !_currentSkeleton) return null;
+    var titleVal = (document.getElementById('dict-sk-title').value || '').trim();
+    var thesisVal = (document.getElementById('dict-sk-thesis').value || '').trim();
+    var ptsRaw = (document.getElementById('dict-sk-points').value || '').trim();
+    var qRaw = (document.getElementById('dict-sk-quotes').value || '').trim();
+
+    var keyPoints = ptsRaw.split('\n').map(function(ln) {
+      var s = ln.replace(/^[\d\.\-\*•\s]+/, '').trim();
+      if (!s) return null;
+      var sep = s.indexOf('：') >= 0 ? '：' : (s.indexOf(':') >= 0 ? ':' : '');
+      if (sep) {
+        var idx = s.indexOf(sep);
+        return { point: s.slice(0, idx).trim(), detail: s.slice(idx + 1).trim() };
+      }
+      return { point: s, detail: '' };
+    }).filter(Boolean);
+
+    var quotes = qRaw.split('\n').map(function(ln) {
+      return ln.replace(/^[\-\*•\s「」"']+/, '').replace(/[」"']+$/, '').trim();
+    }).filter(Boolean);
+
+    return {
+      suggested_title: titleVal || _currentSkeleton.suggested_title,
+      alt_titles: _currentSkeleton.alt_titles || [],
+      core_thesis: thesisVal || _currentSkeleton.core_thesis,
+      key_points: keyPoints.length ? keyPoints : (_currentSkeleton.key_points || []),
+      preserved_quotes: quotes,
+      removed_fluff: _currentSkeleton.removed_fluff || [],
+      missing_gaps: _currentSkeleton.missing_gaps || []
+    };
+  }
+
+  function _renderSkeletonBox(sk) {
+    _currentSkeleton = sk;
+    var box = document.getElementById('dict-skeleton-box');
+    if (!box) return;
+    box.style.display = 'block';
+    document.getElementById('dict-sk-title').value = sk.suggested_title || '';
+    document.getElementById('dict-sk-thesis').value = sk.core_thesis || '';
+    document.getElementById('dict-sk-points').value = (sk.key_points || []).map(function(kp) {
+      return kp.detail ? (kp.point + '：' + kp.detail) : kp.point;
+    }).join('\n');
+    document.getElementById('dict-sk-quotes').value = (sk.preserved_quotes || []).join('\n');
+
+    var altsEl = document.getElementById('dict-sk-alts');
+    if (altsEl) {
+      var alts = sk.alt_titles || [];
+      altsEl.innerHTML = alts.length
+        ? ('<span style="font-size:11px;color:#64748b">备选标题：</span>' + alts.map(function(t) {
+            return '<button type="button" class="btn" style="font-size:11px;padding:2px 8px;background:#fff" onclick="document.getElementById(\'dict-sk-title\').value=' + JSON.stringify(t) + '">' + escapeHtml(t) + '</button>';
+          }).join(' '))
+        : '';
+    }
+    var fluffEl = document.getElementById('dict-sk-fluff');
+    if (fluffEl) {
+      var fl = sk.removed_fluff || [];
+      var gp = sk.missing_gaps || [];
+      var parts = [];
+      if (fl.length) parts.push('✂️ <strong>已识别剔除的口水/绕圈：</strong>' + fl.map(escapeHtml).join('；'));
+      if (gp.length) parts.push('💡 <strong>轻提示（绝不瞎编）：</strong>' + gp.map(escapeHtml).join('；'));
+      fluffEl.innerHTML = parts.join('<br>');
+      fluffEl.style.display = parts.length ? 'block' : 'none';
+    }
+    var genBtn = document.getElementById('dict-generate-btn');
+    if (genBtn) genBtn.textContent = '✅ 按此骨架生成短文 & 微信排版';
+  }
+
+  function ensureModal() {
+    var modal = document.getElementById('dictation-workbench-modal');
+    if (modal) return modal;
+
+    modal = document.createElement('div');
+    modal.id = 'dictation-workbench-modal';
+    modal.style.cssText = 'display:none;position:fixed;inset:0;z-index:1065;background:rgba(15,23,42,0.55);backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:16px';
+    modal.innerHTML =
+      '<div style="background:#fff;border-radius:14px;width:min(780px,96vw);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(15,23,42,0.3);overflow:hidden">' +
+      '  <div style="padding:14px 20px;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(135deg,#f0fdfa,#eff6ff)">' +
+      '    <div>' +
+      '      <div style="font-size:16px;font-weight:800;color:#0f172a;display:flex;align-items:center;gap:8px">' +
+      '        <span>🎙️ 口述成文快车道</span>' +
+      '        <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:#ccfbf1;color:#0f766e">去水保魂 · 直出微信排版</span>' +
+      '      </div>' +
+      '      <div style="font-size:12px;color:#64748b;margin-top:2px">直接粘贴口述稿、网页录音或传手机录音（.m4a/.mp3/.wav）→ 砍光废话保留原话锐度 → 直接落入人审台</div>' +
+      '    </div>' +
+      '    <button type="button" id="dict-close-btn" style="border:none;background:transparent;font-size:20px;cursor:pointer;color:#64748b;padding:4px 8px">✕</button>' +
+      '  </div>' +
+
+      '  <div style="padding:16px 20px;overflow-y:auto;display:flex;flex-direction:column;gap:12px">' +
+      '    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '      <button type="button" id="dict-mic-btn" class="btn" style="font-size:12.5px;padding:7px 14px;background:#f0fdfa;color:#0f766e;border-color:#5eead4;font-weight:700">🎙️ 点击网页录音</button>' +
+      '      <label class="btn" style="font-size:12.5px;padding:7px 14px;background:#fff;color:#334155;border-color:#cbd5e1;font-weight:600;cursor:pointer;margin:0">📂 上传手机录音 (.m4a/.mp3/.wav)<input id="dict-audio-file" type="file" accept="audio/*,.m4a,.mp3,.wav,.webm,.ogg,.aac" style="display:none"></label>' +
+      '      <span id="dict-live-preview" style="font-size:11.5px;color:#0f766e;flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>' +
+      '      <span id="dict-char-count" style="font-size:11.5px;color:#64748b;font-weight:600">0 字</span>' +
+      '    </div>' +
+
+      '    <div>' +
+      '      <textarea id="dict-raw-textarea" rows="7" placeholder="把语音输入法 / 微信语音转文字 / 飞书妙记的原稿直接粘贴在这里，或者点上方直接录音、上传录音文件。\n\n不用管标点、分段和口水话，把你想讲的观点、吐槽和真例子原样倒进来就行……" style="width:100%;box-sizing:border-box;padding:11px 13px;border:1px solid #cbd5e1;border-radius:10px;font-size:13.5px;line-height:1.7;font-family:inherit;resize:vertical;color:#0f172a;background:#fcfdfd"></textarea>' +
+      '    </div>' +
+
+      '    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px">' +
+      '      <div>' +
+      '        <label style="display:block;font-size:11.5px;font-weight:700;color:#475569;margin-bottom:4px">篇幅与体裁</label>' +
+      '        <select id="dict-tier-select" style="width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff">' +
+      '          <option value="column_short" selected>📝 公众号观点小文章（800–1,500字）</option>' +
+      '          <option value="social_post">💬 朋友圈 / 技术群短帖（300–650字）</option>' +
+      '          <option value="deep_expand">📚 口述扩写专栏（1,800–2,800字·配资讯）</option>' +
+      '        </select>' +
+      '      </div>' +
+      '      <div>' +
+      '        <label style="display:block;font-size:11.5px;font-weight:700;color:#475569;margin-bottom:4px">公众号排版皮肤</label>' +
+      '        <select id="dict-template-select" style="width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff">' +
+      '          <option value="note" selected>🍃 口述随笔（高留白短段·重点划线）</option>' +
+      '          <option value="opinion">💜 观点评论（底线标题·犀利短评）</option>' +
+      '          <option value="analysis">📘 深度分析（经典蓝左线）</option>' +
+      '        </select>' +
+      '      </div>' +
+      '      <div>' +
+      '        <label style="display:block;font-size:11.5px;font-weight:700;color:#475569;margin-bottom:4px">整理主笔模型</label>' +
+      '        <select id="dict-model-select" style="width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff">' +
+      '          <option value="gpt-6.3-astra" selected>GPT-6.3 Astra（直给零铺垫·推荐）</option>' +
+      '          <option value="claude-opus-5-5">Claude Opus 5.5（主笔精雕）</option>' +
+      '          <option value="claude-sonnet-5">Claude Sonnet 5（极速省流）</option>' +
+      '        </select>' +
+      '      </div>' +
+      '    </div>' +
+
+      '    <div>' +
+      '      <input id="dict-title-hint" type="text" placeholder="可选：想强调的标题方向或核心关键词（留空自动按《蔚满漫行记》风格提炼）" style="width:100%;box-sizing:border-box;padding:8px 11px;border:1px solid #e2e8f0;border-radius:8px;font-size:12.5px;background:#fff">' +
+      '    </div>' +
+
+      '    <div id="dict-skeleton-box" style="display:none;border:1px solid #99f6e4;border-radius:10px;background:#f0fdfa;padding:12px 14px">' +
+      '      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
+      '        <strong style="font-size:13px;color:#0f766e">🦴 观点提纯骨架卡（可微调任意一行后再成稿）</strong>' +
+      '        <button type="button" class="btn" style="font-size:11px;padding:2px 8px;background:#fff" onclick="document.getElementById(\'dict-skeleton-box\').style.display=\'none\';document.getElementById(\'dict-generate-btn\').textContent=\'⚡ 一键直出短文 + 微信排版\'">收起骨架卡</button>' +
+      '      </div>' +
+      '      <div style="display:flex;flex-direction:column;gap:8px">' +
+      '        <div><label style="font-size:11px;font-weight:700;color:#475569">拟定标题</label><input id="dict-sk-title" style="width:100%;box-sizing:border-box;margin-top:3px;padding:6px 9px;border:1px solid #99f6e4;border-radius:7px;font-size:13px;font-weight:700;background:#fff"></div>' +
+      '        <div id="dict-sk-alts" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"></div>' +
+      '        <div><label style="font-size:11px;font-weight:700;color:#475569">🎯 一句话靶心判断</label><input id="dict-sk-thesis" style="width:100%;box-sizing:border-box;margin-top:3px;padding:6px 9px;border:1px solid #99f6e4;border-radius:7px;font-size:12.5px;background:#fff"></div>' +
+      '        <div><label style="font-size:11px;font-weight:700;color:#475569">🦴 核心分论点（每行一条：论点：细节）</label><textarea id="dict-sk-points" rows="3" style="width:100%;box-sizing:border-box;margin-top:3px;padding:6px 9px;border:1px solid #99f6e4;border-radius:7px;font-size:12px;line-height:1.55;font-family:inherit;background:#fff"></textarea></div>' +
+      '        <div><label style="font-size:11px;font-weight:700;color:#475569">🔒 锁定保留的原话金句（每行一句，成稿保原味）</label><textarea id="dict-sk-quotes" rows="2" style="width:100%;box-sizing:border-box;margin-top:3px;padding:6px 9px;border:1px solid #99f6e4;border-radius:7px;font-size:12px;line-height:1.55;font-family:inherit;background:#fff"></textarea></div>' +
+      '        <div id="dict-sk-fluff" style="display:none;font-size:11.5px;color:#475569;background:#fff;border:1px dashed #cbd5e1;border-radius:7px;padding:7px 9px;line-height:1.6"></div>' +
+      '      </div>' +
+      '    </div>' +
+
+      '    <div id="dict-status-bar" style="display:none;font-size:12.5px;font-weight:600;padding:8px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0"></div>' +
+      '  </div>' +
+
+      '  <div style="padding:12px 20px;border-top:1px solid #e2e8f0;background:#f8fafc;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
+      '    <button type="button" id="dict-extract-btn" class="btn" style="font-size:12.5px;padding:8px 14px;background:#fff;color:#0f766e;border-color:#5eead4;font-weight:700">🦴 先抽观点骨架卡（10秒确认）</button>' +
+      '    <div style="display:flex;gap:8px">' +
+      '      <button type="button" id="dict-cancel-btn" class="btn" style="font-size:12.5px;padding:8px 14px">取消</button>' +
+      '      <button type="button" id="dict-generate-btn" class="btn btn-primary" style="font-size:13px;padding:8px 18px;background:linear-gradient(135deg,#0f766e,#0d9488);border:none;font-weight:700">⚡ 一键直出短文 + 微信排版</button>' +
+      '    </div>' +
+      '  </div>' +
+      '</div>';
+
+    document.body.appendChild(modal);
+
+    function closeModal() {
+      _stopMicCleanly();
+      if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null; }
+      modal.style.display = 'none';
+    }
+
+    document.getElementById('dict-close-btn').onclick = closeModal;
+    document.getElementById('dict-cancel-btn').onclick = closeModal;
+    modal.addEventListener('click', function(ev) { if (ev.target === modal) closeModal(); });
+
+    var rawTa = document.getElementById('dict-raw-textarea');
+    rawTa.addEventListener('input', _updateCharCount);
+
+    // 1) Browser direct microphone recording (MediaRecorder + optional live SpeechRecognition preview)
+    document.getElementById('dict-mic-btn').onclick = async function() {
+      var btn = this;
+      if (_mediaRec && _mediaRec.state === 'recording') {
+        btn.disabled = true;
+        btn.textContent = '⏳ 正在整理录音…';
+        try { _mediaRec.stop(); } catch (e) {}
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        _setStatus('⚠️ 当前浏览器不支持麦克风直录，请直接上传手机录音文件或粘贴文字', '#b45309');
+        return;
+      }
+      try {
+        _mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        _audioChunks = [];
+        var recOpts = {};
+        if (window.MediaRecorder && MediaRecorder.isTypeSupported) {
+          if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) recOpts.mimeType = 'audio/webm;codecs=opus';
+          else if (MediaRecorder.isTypeSupported('audio/mp4')) recOpts.mimeType = 'audio/mp4';
+        }
+        _mediaRec = new MediaRecorder(_mediaStream, recOpts);
+        var recMime = _mediaRec.mimeType || recOpts.mimeType || 'audio/webm';
+        _mediaRec.ondataavailable = function(ev) {
+          if (ev.data && ev.data.size > 0) _audioChunks.push(ev.data);
+        };
+        _mediaRec.onstop = async function() {
+          var blob = new Blob(_audioChunks, { type: recMime });
+          _stopMicCleanly();
+          btn.disabled = false;
+          var liveEl = document.getElementById('dict-live-preview');
+          if (liveEl) liveEl.textContent = '';
+          try {
+            var ext = recMime.indexOf('mp4') >= 0 ? 'm4a' : 'webm';
+            await _uploadAudioInChunks(blob, 'mic_' + Date.now() + '.' + ext, recMime);
+          } catch (err) {
+            _setStatus('❌ 语音转写失败：' + (err.message || err), '#b91c1c');
+          }
+        };
+        _mediaRec.start(1000);
+        _recSec = 0;
+        btn.textContent = '⏹ 停止并转写 (00:00)';
+        btn.style.background = '#fef2f2';
+        btn.style.color = '#b91c1c';
+        btn.style.borderColor = '#fca5a5';
+        _setStatus('🔴 正在录音中……想说什么直接说，说完点「停止并转写」自动成字', '#b91c1c');
+        _recTimer = setInterval(function() {
+          _recSec += 1;
+          btn.textContent = '⏹ 停止并转写 (' + _fmtSec(_recSec) + ')';
+        }, 1000);
+
+        // Optional browser live interim caption preview while recording
+        var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (SR) {
+          try {
+            _speechRec = new SR();
+            _speechRec.lang = 'zh-CN';
+            _speechRec.continuous = true;
+            _speechRec.interimResults = true;
+            _speechRec.onresult = function(ev) {
+              var live = '';
+              for (var i = Math.max(0, ev.results.length - 2); i < ev.results.length; i++) {
+                live += ev.results[i][0].transcript;
+              }
+              var liveEl = document.getElementById('dict-live-preview');
+              if (liveEl && live) liveEl.textContent = '💬 ' + live.slice(-36);
+            };
+            _speechRec.start();
+          } catch (sre) { _speechRec = null; }
+        }
+      } catch (err) {
+        _stopMicCleanly();
+        _setStatus('❌ 无法打开麦克风：' + (err.message || '请允许浏览器麦克风权限，或改用上传录音文件'), '#b91c1c');
+      }
+    };
+
+    // 2) Upload mobile/desktop audio file (.m4a/.mp3/.wav/.webm/.ogg)
+    document.getElementById('dict-audio-file').onchange = async function() {
+      var file = this.files && this.files[0];
+      this.value = '';
+      if (!file) return;
+      try {
+        await _uploadAudioInChunks(file, file.name, file.type);
+      } catch (err) {
+        _setStatus('❌ 音频上传/转写失败：' + (err.message || err), '#b91c1c');
+      }
+    };
+
+    // 3) Step 1: Extract editable thesis skeleton (10s)
+    document.getElementById('dict-extract-btn').onclick = async function() {
+      var text = (document.getElementById('dict-raw-textarea').value || '').trim();
+      var hint = (document.getElementById('dict-title-hint').value || '').trim();
+      if (text.length < 10) {
+        _setStatus('⚠️ 请先粘贴口述文字，或录音/上传语音文件（至少 10 字）', '#b45309');
+        return;
+      }
+      var btn = this;
+      btn.disabled = true;
+      btn.textContent = '⏳ 正在提纯观点骨架…';
+      _setStatus('🦴 正在剔除废话绕圈、提取靶心判断与原话金句（约 6–10 秒）…', '#0f766e');
+      try {
+        var resp = await fetch('/api/dictation/extract', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: text, title_hint: hint })
+        });
+        var d = await resp.json();
+        if (!d || !d.ok || !d.skeleton) throw new Error((d && d.error) || '骨架提取失败');
+        _renderSkeletonBox(d.skeleton);
+        _setStatus('✅ 观点骨架已提取！可微调标题或任意一行，再点右侧「生成短文 & 微信排版」', '#059669');
+      } catch (err) {
+        _setStatus('❌ 提纯失败：' + (err.message || err), '#b91c1c');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🦴 重新抽取骨架卡';
+      }
+    };
+
+    // 4) Express 1-Click OR Confirmed-Skeleton Generation -> direct into human_review + WeChat preview
+    document.getElementById('dict-generate-btn').onclick = async function() {
+      var text = (document.getElementById('dict-raw-textarea').value || '').trim();
+      var hint = (document.getElementById('dict-title-hint').value || '').trim();
+      var tier = document.getElementById('dict-tier-select').value || 'column_short';
+      var tmpl = document.getElementById('dict-template-select').value || 'note';
+      var model = document.getElementById('dict-model-select').value || 'gpt-6.3-astra';
+      var editedSk = _readEditedSkeleton();
+
+      if (text.length < 10) {
+        _setStatus('⚠️ 请先输入或转写口述内容（至少 10 字）', '#b45309');
+        return;
+      }
+
+      var btn = this;
+      var extBtn = document.getElementById('dict-extract-btn');
+      btn.disabled = true;
+      extBtn.disabled = true;
+      var origLabel = btn.textContent;
+      btn.textContent = '⚡ 正在提纯成稿与排版…';
+      _setStatus('⚡ 已提交快车道：正在去水保魂整理成文并渲染「' + (tmpl === 'note' ? '口述随笔' : tmpl) + '」微信版式（约 15–30 秒）…', '#0f766e');
+
+      try {
+        var resp = await fetch('/api/dictation/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: text,
+            skeleton: editedSk,
+            tier: tier,
+            template: tmpl,
+            writer_model: model,
+            title_hint: hint,
+            enrich_from_corpus: tier === 'deep_expand'
+          })
+        });
+        var d = await resp.json();
+        if (!d || !d.job_id) throw new Error((d && d.error) || '后端未返回 job_id');
+
+        var tStart = Date.now();
+        var jobId = d.job_id;
+        var pid = d.project_id;
+        if (_pollTimer) clearInterval(_pollTimer);
+        _pollTimer = setInterval(async function() {
+          try {
+            var sec = Math.round((Date.now() - tStart) / 1000);
+            btn.textContent = '⚡ 成稿排版中 (' + sec + 's)…';
+            var jr = await fetch('/api/job?id=' + encodeURIComponent(jobId));
+            var jd = await jr.json();
+            if (jd && jd.status === 'done') {
+              clearInterval(_pollTimer);
+              _pollTimer = null;
+              btn.disabled = false;
+              extBtn.disabled = false;
+              btn.textContent = origLabel;
+              closeModal();
+
+              _pipelineStageFilter = null;
+              _pipelineInitialized = true;
+              _pendingGoToProjectId = jd.project_id || pid;
+              if (currentView === 'analysis' && typeof loadAIAnalysis === 'function') {
+                loadAIAnalysis();
+              } else if (typeof switchView === 'function') {
+                switchView('analysis');
+              }
+              if (window.__toast) {
+                var wc = (jd.result && jd.result.word_count) ? ('（' + jd.result.word_count + ' 字）') : '';
+                window.__toast('✅ 口述小文章已成稿并排好版' + wc + '，已为你切到人审台', 'success');
+              }
+              if (jd.file) {
+                var outTmpl = (jd.result && jd.result.template) || tmpl || 'note';
+                setTimeout(function() {
+                  if (typeof formatArticle === 'function') formatArticle(jd.file, outTmpl);
+                }, 1100);
+              }
+            } else if (jd && jd.status === 'error') {
+              clearInterval(_pollTimer);
+              _pollTimer = null;
+              btn.disabled = false;
+              extBtn.disabled = false;
+              btn.textContent = origLabel;
+              _setStatus('❌ 生成失败：' + (jd.error || '未知错误'), '#b91c1c');
+            }
+          } catch (pe) { /* transient network glitch, retry next tick */ }
+        }, 1500);
+      } catch (err) {
+        btn.disabled = false;
+        extBtn.disabled = false;
+        btn.textContent = origLabel;
+        _setStatus('❌ 启动失败：' + (err.message || err), '#b91c1c');
+      }
+    };
+
+    return modal;
+  }
+
+  window.openDictationModal = function(titleHint, initialText) {
+    var modal = ensureModal();
+    _currentSkeleton = null;
+    var skBox = document.getElementById('dict-skeleton-box');
+    if (skBox) skBox.style.display = 'none';
+    var genBtn = document.getElementById('dict-generate-btn');
+    if (genBtn) genBtn.textContent = '⚡ 一键直出短文 + 微信排版';
+    var extBtn = document.getElementById('dict-extract-btn');
+    if (extBtn) extBtn.textContent = '🦴 先抽观点骨架卡（10秒确认）';
+    _setStatus('');
+    if (typeof titleHint === 'string' && titleHint) {
+      document.getElementById('dict-title-hint').value = titleHint;
+    }
+    if (typeof initialText === 'string' && initialText) {
+      document.getElementById('dict-raw-textarea').value = initialText;
+    }
+    _updateCharCount();
+    modal.style.display = 'flex';
+    setTimeout(function() {
+      var ta = document.getElementById('dict-raw-textarea');
+      if (ta) ta.focus();
+    }, 60);
+  };
 })();
 </script>
 </body>
