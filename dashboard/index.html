@@ -4769,7 +4769,7 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px">' +
           '<span id="metric-word-count" style="font-weight:800;color:#0f172a;font-size:12.5px">📝 — 字</span>' +
           '<span id="metric-para-count" style="color:#475569;font-weight:600">¶ — 段</span>' +
-          '<button id="metric-long-para-btn" type="button" onclick="toggleLongParaHighlight()" title="点击高亮超过 120 字的偏长段落（手机端超 4 行），方便优先删减拆分" style="display:none;border:1px solid #fcd34d;background:#fffbeb;color:#b45309;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:700;cursor:pointer">⚠️ 0 段偏长</button>' +
+          '<button id="metric-long-para-btn" type="button" onclick="toggleLongParaHighlight()" title="点击高亮超过 190 字的文字墙段落，方便按语义自然拆分" style="display:none;border:1px solid #fcd34d;background:#fffbeb;color:#b45309;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:700;cursor:pointer">⚠️ 0 段文字墙</button>' +
           '<span id="metric-read-time" style="color:#64748b;font-size:11.5px">📖 约 — 分钟</span>' +
           '<span style="color:#cbd5e1">|</span>' +
           '<select id="metric-target-preset" onchange="onArticleTargetPresetChange(this.value)" title="仅切换字数参考标尺（不会改动正文）；需要 AI 改字请点右侧「✂️ 精炼用字」或「⚡ 改写短评」" style="padding:2px 6px;border-radius:6px;border:1px solid #cbd5e1;font-size:11px;background:#fff;color:#334155;font-weight:600">' +
@@ -9834,7 +9834,7 @@ function _computePureArticleMetrics(mdText) {
     if (!clean) continue;
     paraCount++;
     var pc = (clean.match(/[\u4e00-\u9fff]/g) || []).length + (clean.match(/[A-Za-z0-9]+/g) || []).length;
-    if (pc > 120) longParaCount++;
+    if (pc > 190) longParaCount++;
   }
   return { pureWords: pureWords, paraCount: paraCount, longParaCount: longParaCount };
 }
@@ -9881,7 +9881,7 @@ function updateArticleLiveMetrics(mdText) {
   if (lpBtn) {
     if (m.longParaCount > 0) {
       lpBtn.style.display = 'inline-flex';
-      lpBtn.textContent = (window._longParaHighlightOn ? '✨ 已标出 ' : '⚠️ ') + m.longParaCount + ' 段偏长(>120字)';
+      lpBtn.textContent = (window._longParaHighlightOn ? '✨ 已标出 ' : '⚠️ ') + m.longParaCount + ' 段过长(>190字)';
       lpBtn.style.background = window._longParaHighlightOn ? '#fef3c7' : '#fffbeb';
     } else {
       lpBtn.style.display = 'none';
@@ -10018,8 +10018,8 @@ async function runArticleTransform(mode, saveAsNew) {
       await _flushSilentAutosave(window._currentRawMd);
     } else if (window._autosaveDirty && window._currentRawMd) {
       await _flushSilentAutosave(window._currentRawMd);
-    } else if (window._visualEditMode && edPre && typeof _extractMarkdownFromVisualEditor === 'function') {
-      var latestVis = _extractMarkdownFromVisualEditor(edPre);
+    } else if (window._visualEditMode && edPre && typeof domToMarkdown === 'function') {
+      var latestVis = domToMarkdown(edPre);
       if (latestVis) {
         window._currentRawMd = latestVis;
         await _flushSilentAutosave(window._currentRawMd);
@@ -10129,7 +10129,7 @@ function _applyLongParaHighlightDom(enable) {
     }
     var txt = (el.innerText || '').trim();
     var cnt = (txt.match(/[\u4e00-\u9fff]/g) || []).length + (txt.match(/[A-Za-z0-9]+/g) || []).length;
-    if (cnt > 120) {
+    if (cnt > 190) {
       el.setAttribute('data-long-para', String(cnt));
       el.style.borderLeft = '3px solid #f59e0b';
       el.style.paddingLeft = '10px';
