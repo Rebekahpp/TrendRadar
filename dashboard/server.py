@@ -3975,8 +3975,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
                     new_html_path = ""
                     try:
-                        from article.formatter import format_for_wechat
-                        html_out = format_for_wechat(new_md, template="opinion", title=new_title)
+                        from article.formatter import format_article
+                        html_out = format_article(new_md, template="opinion", title=new_title)
                         new_html_path = new_md_path.replace(".md", ".wechat.html")
                         with open(new_html_path, "w", encoding="utf-8") as hf:
                             hf.write(html_out)
@@ -4046,9 +4046,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                         wf.write(out_fm + new_md + "\n")
 
                     try:
-                        from article.formatter import extract_front_matter_template, format_for_wechat
-                        tmpl = "opinion" if mode == "short_commentary" else (extract_front_matter_template(out_fm) or "magazine")
-                        html_out = format_for_wechat(new_md, template=tmpl, title=new_title)
+                        from article.formatter import extract_front_matter_template, format_article
+                        tmpl = "opinion" if mode == "short_commentary" else (extract_front_matter_template(out_fm) or "analysis")
+                        html_out = format_article(new_md, template=tmpl, title=new_title)
                         with open(fpath.replace(".md", ".wechat.html"), "w", encoding="utf-8") as hf:
                             hf.write(html_out)
                     except Exception:
