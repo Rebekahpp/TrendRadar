@@ -4690,14 +4690,15 @@ async function _loadStageContentForProject(container, pid, stage) {
 
       // 🎙️ 若为「口述成文」稿件，在正文上方渲染精简可折叠的「口述观点提纯对照卡」，并自动适配短评字数标尺
       var _dictMeta = null;
+      var _notesMeta = null;
       try {
         var _rawNotes = (proj.notes || '').trim();
         if (_rawNotes.charAt(0) === '{') {
-          var _parsedNotes = JSON.parse(_rawNotes);
-          if (_parsedNotes && _parsedNotes.source === 'dictation') _dictMeta = _parsedNotes;
+          _notesMeta = JSON.parse(_rawNotes);
+          if (_notesMeta && _notesMeta.source === 'dictation') _dictMeta = _notesMeta;
         }
       } catch (dme) {}
-      window._overrideMetricPreset = (_dictMeta && _dictMeta.metric_preset) ? _dictMeta.metric_preset : null;
+      window._overrideMetricPreset = (_notesMeta && _notesMeta.metric_preset) ? _notesMeta.metric_preset : null;
       if (_dictMeta) {
         var _dSk = _dictMeta.skeleton || {};
         var _dQuotes = Array.isArray(_dSk.preserved_quotes) ? _dSk.preserved_quotes : [];
@@ -4771,12 +4772,15 @@ async function _loadStageContentForProject(container, pid, stage) {
           '<button id="metric-long-para-btn" type="button" onclick="toggleLongParaHighlight()" title="点击高亮超过 120 字的偏长段落（手机端超 4 行），方便优先删减拆分" style="display:none;border:1px solid #fcd34d;background:#fffbeb;color:#b45309;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:700;cursor:pointer">⚠️ 0 段偏长</button>' +
           '<span id="metric-read-time" style="color:#64748b;font-size:11.5px">📖 约 — 分钟</span>' +
           '<span style="color:#cbd5e1">|</span>' +
-          '<select id="metric-target-preset" onchange="onArticleTargetPresetChange(this.value)" title="选择本文的目标篇幅区间，帮你判断删到什么字数即可收手" style="padding:2px 6px;border-radius:6px;border:1px solid #cbd5e1;font-size:11px;background:#fff;color:#334155;font-weight:600">' +
-            '<option value="column">主力专栏 2,800–4,000字</option>' +
-            '<option value="flagship">重磅专题 4,000–5,000字</option>' +
-            '<option value="short">轻量短评 800–1,500字</option>' +
+          '<select id="metric-target-preset" onchange="onArticleTargetPresetChange(this.value)" title="仅切换字数参考标尺（不会改动正文）；需要 AI 改字请点右侧「✂️ 精炼用字」或「⚡ 改写短评」" style="padding:2px 6px;border-radius:6px;border:1px solid #cbd5e1;font-size:11px;background:#fff;color:#334155;font-weight:600">' +
+            '<option value="column">📏 标尺：主力专栏 2,800–4,000字</option>' +
+            '<option value="flagship">📏 标尺：重磅专题 4,000–5,000字</option>' +
+            '<option value="short">📏 标尺：轻量短评 800–1,500字</option>' +
           '</select>' +
           '<span id="metric-trim-advice" style="font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:#ecfdf5;color:#065f46">—</span>' +
+          '<span style="color:#cbd5e1">|</span>' +
+          '<button id="btn-tighten-words" type="button" onclick="runArticleTransform(\'tighten\', false)" title="保留 100% 章节框架、表格、配图、数据与每段原意，只拧干废话水词精简 15%～25%，存为新版本可随时回滚" style="border:1px solid #0d9488;background:#f0fdfa;color:#0f766e;border-radius:6px;padding:2px 9px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap">✂️ 精炼用字</button>' +
+          '<button id="btn-rewrite-short" type="button" onclick="openShortCommentaryModal()" title="换体裁：重构为 800～1,500 字锋利评论式短评（可选另存独立新稿，原长文不动）" style="border:1px solid #d97706;background:#fffbeb;color:#b45309;border-radius:6px;padding:2px 9px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap">⚡ 改写短评</button>' +
         '</div>' +
         '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
           '<span style="font-size:11px;color:#64748b">⏱ 审改耗时</span>' +
@@ -9683,7 +9687,11 @@ async function loadArticleVersions(pid, articleFile) {
     }
     listEl.innerHTML = vers.map(function(v, idx) {
       var isCurrent = idx === 0;
-      var srcBadge = v.source_type === 'initial' ? '📌 基线' : (v.source_type === 'autosave' ? '☁️ 自动保存' : (v.source_type === 'manual' ? '✏️ 手改' : '🤖 对话精修'));
+      var srcBadge = v.source_type === 'initial' ? '📌 基线'
+        : (v.source_type === 'autosave' ? '☁️ 自动保存'
+        : (v.source_type === 'manual' ? '✏️ 手改'
+        : (v.source_type === 'tighten' ? '✂️ 无损精炼'
+        : (v.source_type === 'short_commentary' ? '⚡ 改写短评' : '🤖 对话精修'))));
       var timeShort = String(v.created_at || '').replace('T', ' ').slice(5, 16);
       var rollbackBtn = isCurrent
         ? '<span style="font-size:10.5px;color:#059669;font-weight:700">● 当前生效</span>'
@@ -9930,6 +9938,180 @@ function onArticleTargetPresetChange(val) {
     localStorage.setItem('ai-radar-target-preset', val);
   }
   updateArticleLiveMetrics();
+}
+
+// ── ✂️ 无损精炼用字 & ⚡ 改写短评（两个彻底分离的 AI 改写动作） ──
+window._articleTransformPoll = null;
+
+function closeShortCommentaryModal() {
+  var m = document.getElementById('short-commentary-modal');
+  if (m) m.style.display = 'none';
+}
+
+function openShortCommentaryModal() {
+  var existing = document.getElementById('short-commentary-modal');
+  if (!existing) {
+    existing = document.createElement('div');
+    existing.id = 'short-commentary-modal';
+    existing.style.cssText = 'position:fixed;inset:0;z-index:9998;background:rgba(15,23,42,0.52);backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;padding:16px';
+    existing.innerHTML =
+      '<div style="width:100%;max-width:520px;background:#fff;border-radius:14px;box-shadow:0 20px 50px rgba(15,23,42,0.28);overflow:hidden;border:1px solid #e2e8f0">' +
+        '<div style="padding:14px 18px;background:linear-gradient(135deg,#fffbeb,#fef3c7);border-bottom:1px solid #fde68a;display:flex;justify-content:space-between;align-items:center">' +
+          '<div style="font-size:15px;font-weight:800;color:#92400e">⚡ 改写为评论式短评（800–1,500字）</div>' +
+          '<button type="button" onclick="closeShortCommentaryModal()" style="border:none;background:transparent;font-size:18px;color:#92400e;cursor:pointer;line-height:1">✕</button>' +
+        '</div>' +
+        '<div style="padding:16px 18px;font-size:13px;color:#334155;line-height:1.65">' +
+          '<div style="margin-bottom:12px;padding:10px 12px;border-radius:9px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px">' +
+            '<div style="margin-bottom:5px"><strong style="color:#0f766e">✂️ 精炼用字（另一个按钮）：</strong>100% 保留全部章节框架、表格、配图和每段原意，只拧干废话水词（省约 15%～25% 字数）。</div>' +
+            '<div><strong style="color:#b45309">⚡ 改写短评（当前动作）：</strong>彻底换体裁——提炼原文最锋利的 <strong>1 个核心判断 + 2～3 组硬数据</strong>，重构为 800～1,500 字手机 2 分钟速读短评，自动切换「观点短评」微信版式。</div>' +
+          '</div>' +
+          '<div style="display:flex;flex-direction:column;gap:8px">' +
+            '<button type="button" onclick="closeShortCommentaryModal();runArticleTransform(\'short_commentary\', true)" style="width:100%;padding:10px 14px;border-radius:9px;border:1px solid #d97706;background:linear-gradient(135deg,#f59e0b,#d97706);color:#fff;font-size:13px;font-weight:800;cursor:pointer;text-align:left">' +
+              '✨ 另存为独立短评新稿（推荐 · 原长文原封不动）' +
+              '<div style="font-size:11px;font-weight:500;opacity:0.92;margin-top:2px">适合一鱼两吃：长文留作专栏深度稿，短评单开一篇发朋友圈/小号/次条</div>' +
+            '</button>' +
+            '<button type="button" onclick="closeShortCommentaryModal();runArticleTransform(\'short_commentary\', false)" style="width:100%;padding:9px 14px;border-radius:9px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:12.5px;font-weight:700;cursor:pointer;text-align:left">' +
+              '📝 存为本文新版本（自动留存旧版，随时可一键回滚）' +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    existing.addEventListener('click', function(ev) {
+      if (ev.target === existing) closeShortCommentaryModal();
+    });
+    document.body.appendChild(existing);
+  }
+  existing.style.display = 'flex';
+}
+
+async function runArticleTransform(mode, saveAsNew) {
+  var pid = window._currentEditPid;
+  var articleFile = window._currentEditFile;
+  if (!pid || !articleFile) {
+    alert('未定位到当前文章，请刷新页面后重试');
+    return;
+  }
+
+  var btnTighten = document.getElementById('btn-tighten-words');
+  var btnShort = document.getElementById('btn-rewrite-short');
+  var statusEl = document.getElementById('article-editor-status');
+  var activeBtn = mode === 'tighten' ? btnTighten : btnShort;
+  var origTightenLabel = btnTighten ? btnTighten.textContent : '✂️ 精炼用字';
+  var origShortLabel = btnShort ? btnShort.textContent : '⚡ 改写短评';
+
+  if (btnTighten) btnTighten.disabled = true;
+  if (btnShort) btnShort.disabled = true;
+  if (activeBtn) activeBtn.textContent = mode === 'tighten' ? '⏳ 精炼用字中…' : '⏳ 改写短评中…';
+  if (statusEl) {
+    statusEl.innerHTML = mode === 'tighten'
+      ? '✂️ <strong style="color:#0f766e">正在逐句无损精炼用字</strong>（保留全部章节框架、表格、配图与每段原意，约 20–45 秒）…'
+      : '⚡ <strong style="color:#b45309">正在重构为 800–1,500 字评论式短评</strong>（' + (saveAsNew ? '另存为独立新稿，原长文不动' : '存为本文新版本可随时回滚') + '，约 15–35 秒）…';
+  }
+
+  try {
+    // Flush any unsaved inline/MD edits first so transform runs on the exact latest text
+    if (window._autosaveTimer) { clearTimeout(window._autosaveTimer); window._autosaveTimer = null; }
+    var taPre = document.getElementById('article-md-textarea');
+    var edPre = document.getElementById('article-editor');
+    if (window._mdEditMode && taPre && taPre.value) {
+      window._currentRawMd = taPre.value;
+      await _flushSilentAutosave(window._currentRawMd);
+    } else if (window._autosaveDirty && window._currentRawMd) {
+      await _flushSilentAutosave(window._currentRawMd);
+    } else if (window._visualEditMode && edPre && typeof _extractMarkdownFromVisualEditor === 'function') {
+      var latestVis = _extractMarkdownFromVisualEditor(edPre);
+      if (latestVis) {
+        window._currentRawMd = latestVis;
+        await _flushSilentAutosave(window._currentRawMd);
+      }
+    }
+
+    var resp = await fetch('/api/article-transform', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project_id: pid,
+        file: articleFile,
+        mode: mode,
+        save_as_new: !!saveAsNew
+      })
+    });
+    var d = await resp.json();
+    if (!d || !d.ok || !d.job_id) throw new Error((d && d.error) || '提交改写任务失败');
+
+    var t0 = Date.now();
+    if (window._articleTransformPoll) clearInterval(window._articleTransformPoll);
+    window._articleTransformPoll = setInterval(async function() {
+      try {
+        var elapsed = Math.round((Date.now() - t0) / 1000);
+        if (activeBtn) {
+          activeBtn.textContent = (mode === 'tighten' ? '⏳ 精炼中 ' : '⏳ 写短评 ') + elapsed + 's…';
+        }
+        var jr = await fetch('/api/job?id=' + encodeURIComponent(d.job_id));
+        var job = await jr.json();
+        if (job && job.status === 'done') {
+          clearInterval(window._articleTransformPoll);
+          window._articleTransformPoll = null;
+          if (btnTighten) { btnTighten.disabled = false; btnTighten.textContent = origTightenLabel; }
+          if (btnShort) { btnShort.disabled = false; btnShort.textContent = origShortLabel; }
+
+          if (job.save_as_new && job.new_project_id) {
+            if (statusEl) {
+              statusEl.innerHTML = '✅ <strong style="color:#059669">独立短评新稿已生成（' + (job.new_words || '') + ' 字）</strong>，正在为你切换至新稿…';
+            }
+            if (window.__toast) {
+              window.__toast('✅ 已另存为独立短评新稿（' + (job.new_words || '') + ' 字），原长文完好保留', 'success');
+            }
+            _pipelineStageFilter = null;
+            _pipelineInitialized = true;
+            _pendingGoToProjectId = job.new_project_id;
+            if (typeof loadAIAnalysis === 'function') loadAIAnalysis();
+          } else {
+            try { localStorage.removeItem(_draftStorageKey(articleFile)); } catch (ce) {}
+            var artResp = await fetch('/api/article-detail?file=' + encodeURIComponent(articleFile));
+            var artData = await artResp.json();
+            var rawBody = (artData && artData.content) || '';
+            if (rawBody.startsWith('---')) {
+              var fmEnd = rawBody.indexOf('---', 3);
+              if (fmEnd > 0) rawBody = rawBody.substring(fmEnd + 3).trim();
+            }
+            window._currentRawMd = rawBody;
+            var ed = document.getElementById('article-editor');
+            var ta = document.getElementById('article-md-textarea');
+            if (ed) ed.innerHTML = renderMarkdown(rawBody);
+            if (ta) ta.value = rawBody;
+            if (mode === 'short_commentary') {
+              window._overrideMetricPreset = 'short';
+              var selP = document.getElementById('metric-target-preset');
+              if (selP) selP.value = 'short';
+            }
+            if (typeof updateArticleLiveMetrics === 'function') updateArticleLiveMetrics(rawBody);
+            if (typeof loadArticleVersions === 'function') loadArticleVersions(pid, articleFile);
+            if (statusEl) {
+              statusEl.innerHTML = '✅ <strong style="color:#059669">已生成 v' + (job.version_num || '') + '：' + _escFw(job.change_summary || '改写完成') + '</strong>（右侧版本区可随时一键回滚）';
+            }
+            if (window.__toast) {
+              window.__toast('✅ v' + (job.version_num || '') + ' ' + (job.change_summary || '改写完成'), 'success');
+            }
+          }
+        } else if (job && job.status === 'error') {
+          clearInterval(window._articleTransformPoll);
+          window._articleTransformPoll = null;
+          if (btnTighten) { btnTighten.disabled = false; btnTighten.textContent = origTightenLabel; }
+          if (btnShort) { btnShort.disabled = false; btnShort.textContent = origShortLabel; }
+          if (statusEl) {
+            statusEl.innerHTML = '❌ <span style="color:#b91c1c">改写未生效（原稿完好未动）：' + _escFw(job.error || '未知错误') + '</span>';
+          }
+        }
+      } catch (pe) { /* transient network error, retry on next tick */ }
+    }, 1800);
+  } catch (err) {
+    if (btnTighten) { btnTighten.disabled = false; btnTighten.textContent = origTightenLabel; }
+    if (btnShort) { btnShort.disabled = false; btnShort.textContent = origShortLabel; }
+    if (statusEl) {
+      statusEl.innerHTML = '❌ <span style="color:#b91c1c">请求失败：' + _escFw(err.message || err) + '</span>';
+    }
+  }
 }
 
 function _applyLongParaHighlightDom(enable) {

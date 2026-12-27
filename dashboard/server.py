@@ -3163,6 +3163,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._article_chat_revise(body)
         elif path == "/api/article-rollback":
             self._article_rollback_version(body)
+        elif path == "/api/article-transform":
+            self._article_transform(body)
         elif path == "/api/dictation/transcribe":
             self._dictation_transcribe(body)
         elif path == "/api/dictation/extract":
@@ -3887,6 +3889,214 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 _running_jobs[job_id] = {
                     "status": "error",
                     "type": "article_chat_revise",
+                    "error": _safe_err(exc),
+                }
+
+        threading.Thread(target=_worker, daemon=True).start()
+        self._json({"ok": True, "job_id": job_id, "status": "running"})
+
+    def _article_transform(self, body):
+        """Strictly separated 1-click editorial transform:
+        - mode='tighten': lossless wording tightening (keeps 100% structure, tables, images & paragraph meaning)
+        - mode='short_commentary': rewrite as an 800-1,500 word sharp opinion commentary (in-place or save_as_new)
+        """
+        project_id = int(body.get("project_id") or 0)
+        article_file = (body.get("file") or "").strip()
+        mode = (body.get("mode") or "tighten").strip()
+        save_as_new = bool(body.get("save_as_new", False))
+        req_model = (body.get("model") or "").strip()[:80]
+
+        if mode not in ("tighten", "short_commentary"):
+            self._json({"ok": False, "error": "无效的改写模式（仅支持 tighten 或 short_commentary）"})
+            return
+        if not project_id or not article_file:
+            self._json({"ok": False, "error": "project_id and file required"})
+            return
+
+        fpath = article_file if os.path.isabs(article_file) else os.path.join(CE_ROOT, article_file)
+        fpath = os.path.realpath(fpath)
+        if not _is_safe_detail_path(fpath) or not fpath.endswith(".md") or not os.path.isfile(fpath):
+            self._json({"ok": False, "error": "article file not found or access denied"})
+            return
+
+        _ensure_initial_revision(project_id, fpath)
+
+        job_id = f"xform_{mode}_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        _running_jobs[job_id] = {
+            "status": "running",
+            "type": "article_transform",
+            "mode": mode,
+            "save_as_new": save_as_new,
+            "project_id": project_id,
+        }
+        actor = self._audit_actor()
+
+        def _worker():
+            try:
+                from article.article_transform import (
+                    rewrite_as_short_commentary,
+                    tighten_article_wording,
+                )
+
+                with open(fpath, "r", encoding="utf-8") as f:
+                    raw_disk = f.read()
+                fm_block, cur_body = _split_front_matter_raw(raw_disk)
+
+                if mode == "tighten":
+                    res = tighten_article_wording(cur_body, model=req_model)
+                else:
+                    res = rewrite_as_short_commentary(cur_body, model=req_model)
+
+                new_md = res["content"].strip()
+                new_title = res.get("title") or "未命名文章"
+                new_words = int(res.get("new_words") or len(new_md))
+                old_words = int(res.get("old_words") or len(cur_body))
+                change_summary = res.get("change_summary") or "已完成改写"
+                used_model = res.get("model") or req_model or "auto"
+
+                if save_as_new:
+                    ts_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+                    date_str = datetime.now().strftime("%Y-%m-%d")
+                    slug = re.sub(r"[^a-zA-Z0-9\u4e00-\u9fff]+", "_", new_title)[:24].strip("_") or "short"
+                    os.makedirs(ARTICLES_STORE, exist_ok=True)
+                    new_md_path = os.path.join(ARTICLES_STORE, f"{ts_str}_short_{slug}.md")
+                    new_fm = (
+                        "---\n"
+                        f"title: {new_title}\n"
+                        f"date: {date_str}\n"
+                        f"word_count: {new_words}\n"
+                        "wechat_template: opinion\n"
+                        f"source_mode: {mode}\n"
+                        f"source_project_id: {project_id}\n"
+                        "---\n\n"
+                    )
+                    with open(new_md_path, "w", encoding="utf-8") as wf:
+                        wf.write(new_fm + new_md + "\n")
+
+                    new_html_path = ""
+                    try:
+                        from article.formatter import format_for_wechat
+                        html_out = format_for_wechat(new_md, template="opinion", title=new_title)
+                        new_html_path = new_md_path.replace(".md", ".wechat.html")
+                        with open(new_html_path, "w", encoding="utf-8") as hf:
+                            hf.write(html_out)
+                    except Exception:
+                        pass
+
+                    new_pid = _create_project(new_title, analysis_file="")
+                    notes_payload = {
+                        "source": "short_commentary",
+                        "from_project_id": project_id,
+                        "template": "opinion",
+                        "metric_preset": "short",
+                        "tier_label": "长文改写短评 (800–1,500字)",
+                        "model": used_model,
+                    }
+                    _update_project(
+                        new_pid,
+                        stage="human_review",
+                        topic=new_title,
+                        article_file=new_md_path,
+                        article_title=new_title,
+                        notes=json.dumps(notes_payload, ensure_ascii=False),
+                    )
+                    _ensure_initial_revision(new_pid, new_md_path)
+                    _add_project_event(new_pid, "short_commentary_created", change_summary)
+                    _audit(
+                        actor,
+                        f"article.transform.{mode}",
+                        target=f"pid={project_id}->new_pid={new_pid}",
+                        detail=f"save_as_new=True {old_words}->{new_words}w model={used_model}",
+                    )
+                    _running_jobs[job_id] = {
+                        "status": "done",
+                        "type": "article_transform",
+                        "mode": mode,
+                        "save_as_new": True,
+                        "project_id": project_id,
+                        "new_project_id": new_pid,
+                        "file": new_md_path,
+                        "html_file": new_html_path,
+                        "title": new_title,
+                        "old_words": old_words,
+                        "new_words": new_words,
+                        "change_summary": change_summary,
+                        "model": used_model,
+                    }
+                else:
+                    out_fm = ""
+                    if fm_block:
+                        fm_inner = fm_block[3:-3]
+                        if re.search(r"^word_count:", fm_inner, flags=re.M):
+                            fm_inner = re.sub(r"^word_count:\s*\d+", f"word_count: {new_words}", fm_inner, flags=re.M)
+                        else:
+                            fm_inner = fm_inner.rstrip() + f"\nword_count: {new_words}\n"
+                        if new_title:
+                            if re.search(r"^title:", fm_inner, flags=re.M):
+                                fm_inner = re.sub(r"^title:.*$", f"title: {new_title}", fm_inner, flags=re.M)
+                            else:
+                                fm_inner = f"\ntitle: {new_title}" + fm_inner
+                        if mode == "short_commentary":
+                            if re.search(r"^wechat_template:", fm_inner, flags=re.M):
+                                fm_inner = re.sub(r"^wechat_template:.*$", "wechat_template: opinion", fm_inner, flags=re.M)
+                            else:
+                                fm_inner = fm_inner.rstrip() + "\nwechat_template: opinion\n"
+                        out_fm = f"---{fm_inner}---\n\n"
+                    with open(fpath, "w", encoding="utf-8") as wf:
+                        wf.write(out_fm + new_md + "\n")
+
+                    try:
+                        from article.formatter import extract_front_matter_template, format_for_wechat
+                        tmpl = "opinion" if mode == "short_commentary" else (extract_front_matter_template(out_fm) or "magazine")
+                        html_out = format_for_wechat(new_md, template=tmpl, title=new_title)
+                        with open(fpath.replace(".md", ".wechat.html"), "w", encoding="utf-8") as hf:
+                            hf.write(html_out)
+                    except Exception:
+                        pass
+
+                    if new_title:
+                        _update_project(project_id, article_title=new_title)
+
+                    user_inst = (
+                        "一键无损精炼用字（保留全部框架、表格与每段原意）"
+                        if mode == "tighten"
+                        else "一键改写为评论式短评（800–1,500字）"
+                    )
+                    ver_num = _record_article_revision(
+                        project_id=project_id,
+                        content=new_md,
+                        source_type=mode,
+                        user_instruction=user_inst,
+                        change_summary=change_summary,
+                        model_used=used_model,
+                    )
+                    _audit(
+                        actor,
+                        f"article.transform.{mode}",
+                        target=f"pid={project_id}",
+                        detail=f"save_as_new=False v{ver_num} {old_words}->{new_words}w model={used_model}",
+                    )
+                    _running_jobs[job_id] = {
+                        "status": "done",
+                        "type": "article_transform",
+                        "mode": mode,
+                        "save_as_new": False,
+                        "project_id": project_id,
+                        "file": fpath,
+                        "version_num": ver_num,
+                        "title": new_title,
+                        "old_words": old_words,
+                        "new_words": new_words,
+                        "saved_words": res.get("saved_words", old_words - new_words),
+                        "change_summary": change_summary,
+                        "model": used_model,
+                    }
+            except Exception as exc:
+                _running_jobs[job_id] = {
+                    "status": "error",
+                    "type": "article_transform",
+                    "mode": mode,
+                    "project_id": project_id,
                     "error": _safe_err(exc),
                 }
 
