@@ -3640,7 +3640,7 @@ async function loadAIAnalysis() {
 
     var html = '';
 
-    var stageLabels = {analysis: '分析中', insights: '选观点', writing: '写作中', review: '机审中', human_review: '人审', ready: '待发布', published: '已发布', rejected: '已拒绝', archived: '冷宫'};
+    var stageLabels = {analysis: '分析中', insights: '选观点', writing: '写作中', review: '机审中', human_review: '人审', ready: '已推草稿·待发', published: '已发布', rejected: '已拒绝', archived: '冷宫'};
     var stageCounts = {};
     for (var si = 0; si < analysisList.length; si++) {
       var st = analysisList[si].stage || 'insights';
@@ -3655,11 +3655,11 @@ async function loadAIAnalysis() {
     }
 
     var stageOrder = ['analysis', 'insights', 'writing', 'review', 'human_review', 'ready', 'published', 'rejected', 'archived'];
-    var stageIcons = {analysis: '🔬', insights: '💡', writing: '✍️', review: '🤖', human_review: '👤', ready: '📤', published: '✅', rejected: '❌', archived: '❄️'};
+    var stageIcons = {analysis: '🔬', insights: '💡', writing: '✍️', review: '🤖', human_review: '👤', ready: '📥', published: '✅', rejected: '❌', archived: '❄️'};
 
     // 生产线概览：各阶段项目数量（可点击过滤）
     var overviewParts = [];
-    var oColors = {analysis:'#3b82f6', insights:'#06b6d4', writing:'#f59e0b', review:'#8b5cf6', human_review:'#ec4899', ready:'#10b981', published:'#059669', rejected:'#ef4444', archived:'#64748b'};
+    var oColors = {analysis:'#3b82f6', insights:'#06b6d4', writing:'#f59e0b', review:'#8b5cf6', human_review:'#ec4899', ready:'#0284c7', published:'#059669', rejected:'#ef4444', archived:'#64748b'};
     // "全部"按钮（仅计入活跃+已发布，不含冷宫）
     var allCount = allActiveItems.length + runningJobs.length;
     overviewParts.push('<span style="display:inline-flex;align-items:center;gap:3px;padding:3px 10px;border-radius:10px;background:' + (!_pipelineStageFilter ? '#3b82f622' : '#f1f5f9') + ';color:' + (!_pipelineStageFilter ? '#3b82f6' : '#6b7280') + ';font-size:11px;font-weight:600;cursor:pointer;border:1px solid ' + (!_pipelineStageFilter ? '#3b82f6' : 'transparent') + '" onclick="_filterByStage(null)">📊 活跃全部 <strong>' + allCount + '</strong></span>');
@@ -4217,10 +4217,13 @@ function renderAnalysisDetail(container, data) {
     html += '<button class="btn" style="font-size:13px;background:#fef3c7;color:#92400e" onclick="_advanceStage(' + pid + ',\'writing\')">🔄 打回重写</button>';
   }
   if (stg === 'ready') {
+    html += '<button class="btn" style="font-size:13px;background:#eff6ff;color:#1d4ed8;border-color:#93c5fd;font-weight:600" onclick="_updateProjectStage(' + pid + ',\'human_review\')">✏️ 退回人审继续改字</button>';
     html += '<button class="btn" style="font-size:13px" onclick="copyArticle(_currentAnalysisData._article_file || \'\')">📋 复制全文</button>';
+    html += '<button class="btn" style="font-size:13px;background:#059669;color:#fff" onclick="if(confirm(\'确认该文章已在公众号正式群发，归档为「已发布」？\')) _updateProjectStage(' + pid + ',\'published\')">✅ 已在公众号群发·标记已发布</button>';
   }
   if (stg === 'published') {
     html += '<span style="font-size:13px;color:#16a34a;font-weight:600">✅ 已发布</span>';
+    html += '<button class="btn" style="font-size:12px;color:#0284c7;border-color:#7dd3fc;background:#f0f9ff" onclick="_updateProjectStage(' + pid + ',\'ready\')">↩ 改回「已推草稿·待发」</button>';
   }
   if (stg === 'archived') {
     var reviveTarget = (_currentAnalysisData && _currentAnalysisData._article_file) ? 'human_review' : 'insights';
@@ -4273,7 +4276,7 @@ function _renderTopicStageBar(curStage) {
     {k:'writing', label:'写作'},
     {k:'review', label:'机审'},
     {k:'human_review', label:'人审'},
-    {k:'ready', label:'待发布'},
+    {k:'ready', label:'草稿待发'},
     {k:'published', label:'已发布'}
   ];
   var curIdx = -1;
@@ -4532,7 +4535,7 @@ async function _publishArticle(pid) {
     if (data.success) {
       if (data.draft_media_id) {
         var cMsg = (data.cover_used && data.cover_used !== 'default') ? ('\n🖼️ 已同步上传专属封面：' + data.cover_used) : '\n🖼️ 封面：使用默认兜底图（可在「公众号封面头图」板块生成专属头图）';
-        alert('✅ 已成功推送到微信公众号【草稿箱】！\n\ndraft_media_id: ' + data.draft_media_id + cMsg + '\n\n现在打开公众号后台（mp.weixin.qq.com → 内容管理 → 草稿箱）即可预览排版并一键发表。');
+        alert('✅ 已成功推送到微信公众号【草稿箱】（尚未对外群发）！\n\ndraft_media_id: ' + data.draft_media_id + cMsg + '\n\n状态已移入「📥 已推草稿·待发」。去 mp.weixin.qq.com 草稿箱正式群发后，可点「✅ 已在公众号群发·标记已发布」归档。');
       } else if (data.article_url) {
         alert('✅ 发布成功！\n\n文章链接: ' + data.article_url);
       } else if (data.wechat_configured === false) {
@@ -5114,7 +5117,10 @@ async function _loadStageContentForProject(container, pid, stage) {
           '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
           '<button class="btn" style="font-size:11px" onclick="copyArticle(\'' + escapeJs(proj.article_file) + '\')">📋 复制全文</button>';
         if ((stage === 'ready' || stage === 'published') && pid) {
-          stageHtml += '<button class="btn btn-primary btn-wechat-publish" style="font-size:11px;background:#1d4ed8;color:white" onclick="_publishArticle(' + pid + ')">' + (stage === 'published' ? '📤 重新推送到草稿箱' : '📤 推送到公众号草稿箱') + '</button>';
+          if (stage === 'ready') {
+            stageHtml += '<button class="btn" style="font-size:11px;background:#eff6ff;color:#1d4ed8;border-color:#93c5fd;font-weight:600" onclick="_updateProjectStage(' + pid + ',\'human_review\')">✏️ 退回人审改字</button>';
+          }
+          stageHtml += '<button class="btn btn-primary btn-wechat-publish" style="font-size:11px;background:#1d4ed8;color:white" onclick="_publishArticle(' + pid + ')">📤 重新推送到草稿箱</button>';
         }
         if (!proj.review_file && (stage === 'writing')) {
           stageHtml += '<button class="btn btn-primary" style="font-size:11px" onclick="reviewArticle(\'' + escapeJs(proj.article_file) + '\')">🤖 发起AI审核</button>';
@@ -5185,10 +5191,11 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button class="btn" style="font-size:11px" onclick="formatForWechat(\'' + escapeJs(proj.article_file || '') + '\')">🔄 生成/刷新排版</button>' +
         '<button class="btn btn-primary" style="font-size:11px" onclick="copyWechatHtml(\'' + escapeJs(htmlFile2) + '\')">📋 复制公众号HTML</button>';
       if (pid) {
-        stageHtml += '<button class="btn btn-primary btn-wechat-publish" style="font-size:11px;background:#1d4ed8;color:white" onclick="_publishArticle(' + pid + ')">' + (stage === 'published' ? '📤 重新推送到公众号草稿箱' : '📤 推送到公众号草稿箱') + '</button>';
+        stageHtml += '<button class="btn btn-primary btn-wechat-publish" style="font-size:11px;background:#1d4ed8;color:white" onclick="_publishArticle(' + pid + ')">📤 重新推送到公众号草稿箱</button>';
       }
       if (stage === 'ready' && pid) {
-        stageHtml += '<button class="btn" style="font-size:11px;background:#059669;color:white" onclick="if(confirm(\'确认标记为已发布？\')) _updateProjectStage(' + pid + ',\'published\')">✅ 标记已发布</button>';
+        stageHtml += '<button class="btn" style="font-size:11px;background:#eff6ff;color:#1d4ed8;border-color:#93c5fd;font-weight:600" onclick="_updateProjectStage(' + pid + ',\'human_review\')">✏️ 退回人审改字</button>';
+        stageHtml += '<button class="btn" style="font-size:11px;background:#059669;color:white" onclick="if(confirm(\'确认该文章已在公众号正式群发，归档为「已发布」？\')) _updateProjectStage(' + pid + ',\'published\')">✅ 已在公众号群发·标记已发布</button>';
       }
       stageHtml += '</div></div>' +
         '<div id="wechat-preview-area" style="max-height:400px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:6px;padding:12px"></div>' +
@@ -5196,16 +5203,30 @@ async function _loadStageContentForProject(container, pid, stage) {
       setTimeout(function() { loadWechatPreview(htmlFile2); }, 100);
     }
 
+    // 草稿待发提示条（明确区分「仅在微信草稿箱」与「已对外群发」）
+    if (stage === 'ready') {
+      stageHtml += '<div style="margin-top:12px;padding:14px 16px;background:#f0f9ff;border-radius:10px;border:1px solid #7dd3fc;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">' +
+        '<div>' +
+          '<div style="font-size:13px;font-weight:700;color:#0369a1">📥 当前仅在微信公众号【草稿箱】中（尚未对外群发，读者不可见）</div>' +
+          '<div style="font-size:12px;color:#0c4a6e;margin-top:3px">如需继续微调文字，点右侧「✏️ 退回人审改字」；在 mp.weixin.qq.com 正式群发后，再点「✅ 标记已发布」归档。</div>' +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+          '<button class="btn" style="font-size:11.5px;background:#fff;color:#1d4ed8;border-color:#93c5fd;font-weight:600" onclick="_updateProjectStage(' + pid + ',\'human_review\')">✏️ 退回人审改字</button>' +
+          '<button class="btn" style="font-size:11.5px;background:#059669;color:#fff;font-weight:600" onclick="if(confirm(\'确认该文章已在公众号正式群发，归档为「已发布」？\')) _updateProjectStage(' + pid + ',\'published\')">✅ 已在公众号群发·标记已发布</button>' +
+        '</div></div>';
+    }
+
     // 已发布数据
     if (stage === 'published') {
       if (proj.published_url) {
         stageHtml += '<div style="margin-top:12px;padding:12px;background:#ecfdf5;border-radius:10px;border:1px solid #a7f3d0">' +
-          '<div style="font-size:13px;font-weight:700;color:#166534;margin-bottom:6px">✅ 已发布</div>' +
+          '<div style="font-size:13px;font-weight:700;color:#166534;margin-bottom:6px">✅ 已在公众号正式发布</div>' +
           '<a href="' + escapeHtml(proj.published_url) + '" target="_blank" style="font-size:12px;color:#1e40af;text-decoration:underline">' + escapeHtml(proj.published_url) + ' ↗</a></div>';
       } else {
-        stageHtml += '<div style="margin-top:12px;padding:16px;background:#f0fdf4;border-radius:10px;border:1px solid #bbf7d0">' +
-          '<div style="font-size:13px;font-weight:600;color:#166534">📋 等待发布</div>' +
-          '<div style="font-size:12px;color:#14532d;margin-top:4px">文章已审核通过，等待发布到公众号。发布后填入链接即可记录。</div></div>';
+        stageHtml += '<div style="margin-top:12px;padding:14px 16px;background:#f0fdf4;border-radius:10px;border:1px solid #bbf7d0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+          '<div><div style="font-size:13px;font-weight:600;color:#166534">✅ 已标记为已发布</div>' +
+          '<div style="font-size:12px;color:#14532d;margin-top:3px">若本文仅在草稿箱尚未群发，可点右侧一键改回「📥 已推草稿·待发」。</div></div>' +
+          '<button class="btn" style="font-size:11.5px;background:#fff;color:#0284c7;border-color:#7dd3fc" onclick="_updateProjectStage(' + pid + ',\'ready\')">↩ 改回「已推草稿·待发」</button></div>';
       }
     }
 
@@ -6682,7 +6703,7 @@ async function renderArchive() {
     var html = '<div class="section-bar" style="margin-bottom:16px"><h3>📦 创作归档</h3><span class="count">' + projects.length + ' 个项目</span></div>';
 
     var stageColors = {analysis:'#3b82f6', insights:'#06b6d4', writing:'#f59e0b', review:'#8b5cf6', human_review:'#ec4899', ready:'#10b981', published:'#059669', failed:'#ef4444', archived:'#9ca3af', rejected:'#ef4444'};
-    var stageLabels2 = {analysis:'分析中', insights:'选观点', writing:'写作中', review:'机审', human_review:'人审', ready:'待发布', published:'已发布', failed:'失败', archived:'已归档', rejected:'已拒绝'};
+    var stageLabels2 = {analysis:'分析中', insights:'选观点', writing:'写作中', review:'机审', human_review:'人审', ready:'已推草稿·待发', published:'已发布', failed:'失败', archived:'已归档', rejected:'已拒绝'};
 
     var filterHtml = '<div style="display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap">';
     filterHtml += '<button class="btn" style="font-size:12px" onclick="renderArchive()">全部</button>';
@@ -6733,7 +6754,7 @@ async function renderArchiveFiltered(stage) {
   content.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted)">加载中...</div>';
   try {
     var projects = await fetchJSON('/api/projects?stage=' + stage);
-    var stageLabels3 = {analysis:'分析中', insights:'选观点', writing:'写作中', review:'机审', human_review:'人审', ready:'待发布', published:'已发布', failed:'失败', archived:'已归档', rejected:'已拒绝'};
+    var stageLabels3 = {analysis:'分析中', insights:'选观点', writing:'写作中', review:'机审', human_review:'人审', ready:'已推草稿·待发', published:'已发布', failed:'失败', archived:'已归档', rejected:'已拒绝'};
     var stageColors3 = {analysis:'#3b82f6', insights:'#06b6d4', writing:'#f59e0b', review:'#8b5cf6', human_review:'#ec4899', ready:'#10b981', published:'#059669', failed:'#ef4444', archived:'#9ca3af', rejected:'#ef4444'};
     var sc = stageColors3[stage] || '#9ca3af';
 
@@ -6870,7 +6891,7 @@ async function renderOwnerConsole() {
         var _crExist = _consolePipelineLookup[_crk];
         if (_crExist) {
           var _crStg = _crExist.stage || 'insights';
-          var _crSL = {analysis:'分析中', insights:'选观点', writing:'写作中', review:'机审', human_review:'人审', ready:'待发布', published:'已发布', rejected:'已拒绝'};
+          var _crSL = {analysis:'分析中', insights:'选观点', writing:'写作中', review:'机审', human_review:'人审', ready:'已推草稿·待发', published:'已发布', rejected:'已拒绝'};
           var _crSI = {analysis:'🔬', insights:'💡', writing:'✍️', review:'🤖', human_review:'👤', ready:'📤', published:'✅', rejected:'❌'};
           var _crSC = {analysis:'#3b82f6', insights:'#06b6d4', writing:'#f59e0b', review:'#8b5cf6', human_review:'#ec4899', ready:'#10b981', published:'#059669', rejected:'#ef4444'};
           html += '<span style="font-size:11px;padding:3px 8px;border-radius:6px;background:' + (_crSC[_crStg]||'#6b7280') + '18;color:' + (_crSC[_crStg]||'#6b7280') + ';font-weight:600">' + (_crSI[_crStg]||'') + ' ' + (_crSL[_crStg]||_crStg) + '</span>';
@@ -7321,7 +7342,7 @@ async function renderOverview() {
     html += '<div id="overview-health-tip"></div>';
 
     // ✍️ 1) 正在写 / 待审改的稿件直达工作台（首页第一优先级：点一下直接回到正在打磨的文章）
-    var stageLabels2 = {analysis:'分析中', insights:'选观点', writing:'写作中', review:'机审待处理', human_review:'人审打磨中', ready:'待发布', published:'已发布', rejected:'已拒绝'};
+    var stageLabels2 = {analysis:'分析中', insights:'选观点', writing:'写作中', review:'机审待处理', human_review:'人审打磨中', ready:'已推草稿·待发', published:'已发布', rejected:'已拒绝'};
     var stageIcons2 = {analysis:'🔬', insights:'💡', writing:'✍️', review:'🤖', human_review:'👤', ready:'📤', published:'✅', rejected:'❌'};
     var stageColors2 = {analysis:'#3b82f6', insights:'#06b6d4', writing:'#f59e0b', review:'#8b5cf6', human_review:'#db2777', ready:'#059669', published:'#059669', rejected:'#ef4444'};
     var stagePriority = {human_review: 1, review: 2, writing: 3, analysis: 4, insights: 5, ready: 6};
@@ -7547,7 +7568,7 @@ async function renderTopicPool() {
 
     // 构建 pipeline 话题查找表：已在生产线的话题 → {stage, project_id}
     var _pipelineLookup = {};
-    var _stageLabelsPool = {analysis:'分析中', insights:'选观点', writing:'写作中', review:'机审中', human_review:'人审', ready:'待发布', published:'已发布', rejected:'已拒绝', failed:'失败'};
+    var _stageLabelsPool = {analysis:'分析中', insights:'选观点', writing:'写作中', review:'机审中', human_review:'人审', ready:'已推草稿·待发', published:'已发布', rejected:'已拒绝', failed:'失败'};
     var _stageIconsPool = {analysis:'🔬', insights:'💡', writing:'✍️', review:'🤖', human_review:'👤', ready:'📤', published:'✅', rejected:'❌', failed:'❌'};
     var _stageColorsPool = {analysis:'#3b82f6', insights:'#06b6d4', writing:'#f59e0b', review:'#8b5cf6', human_review:'#ec4899', ready:'#10b981', published:'#059669', rejected:'#ef4444', failed:'#ef4444'};
     if (Array.isArray(analyses)) {
@@ -8271,7 +8292,7 @@ async function _loadOverviewFrameworkStrip(optProjects) {
       return;
     }
 
-    var stgShort = {human_review:'人审中', review:'机审中', writing:'写作中', ready:'待发布', published:'已发', insights:'选观点', analysis:'分析中'};
+    var stgShort = {human_review:'人审中', review:'机审中', writing:'写作中', ready:'草稿待发', published:'已发', insights:'选观点', analysis:'分析中'};
     var pills = props.slice(0, 5).map(function(p, idx) {
       var mp = _findMatchingProjectForProposal(p);
       var isSel = window._overviewActiveFwIdx === idx;

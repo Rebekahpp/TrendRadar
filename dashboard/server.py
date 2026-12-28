@@ -5432,9 +5432,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                         draft_only=True,  # 个人订阅号无 freepublish 权限，推到草稿箱
                     )
                     if not dry_run and project_id:
-                        _update_project(int(project_id), stage="published")
-                        _add_project_event(int(project_id), "published",
-                                           f"已推送到微信草稿箱: {result.get('draft_media_id', '')}"
+                        _update_project(int(project_id), stage="ready")
+                        _add_project_event(int(project_id), "draft_pushed",
+                                           f"已推送到微信草稿箱（尚未对外群发）: {result.get('draft_media_id', '')}"
                                            + (f" (封面: {cover_image_file})" if thumb_image_path else ""))
                     if not dry_run:
                         _audit(self._audit_actor(), "article.publish", target=str(project_id or title)[:120],
