@@ -1104,9 +1104,10 @@ button { font-family: inherit; }
 .md-rendered code { background:#f1f5f9; padding:2px 6px; border-radius:4px; font-size:0.9em; font-family:'SF Mono',Menlo,monospace; color:#e11d48; }
 .md-rendered pre { background:#1e293b; color:#e2e8f0; padding:14px 18px; border-radius:8px; overflow-x:auto; font-size:0.85em; line-height:1.6; margin:0.8em 0; }
 .md-rendered pre code { background:none; color:inherit; padding:0; font-size:inherit; }
-.md-rendered table { border-collapse:collapse; width:100%; margin:0.8em 0; font-size:0.9em; }
-.md-rendered th, .md-rendered td { border:1px solid #e5e7eb; padding:8px 12px; text-align:left; }
-.md-rendered th { background:#f8fafc; font-weight:600; color:#374151; }
+.md-rendered table { border-collapse:collapse; width:100%; margin:1em 0; font-size:0.9em; }
+.md-rendered th, .md-rendered td { border:1px solid #cbd5e1; padding:9px 13px; text-align:left; vertical-align:top; line-height:1.65; }
+.md-rendered th { background:#f1f5f9; font-weight:700; color:#1e293b; }
+.md-rendered th:first-child, .md-rendered td:first-child { white-space:nowrap; font-weight:600; color:#0f172a; }
 .md-rendered tr:nth-child(even) { background:#fafbfc; }
 .md-rendered a { color:#3b82f6; text-decoration:underline; }
 .md-rendered img, .md-rendered .md-article-img { max-width:100%; border-radius:8px; margin:0.8em 0; box-shadow:0 2px 8px rgba(0,0,0,0.1); }
@@ -4740,6 +4741,7 @@ async function _loadStageContentForProject(container, pid, stage) {
       stageHtml += '<div class="article-review-flex">';
 
       window._currentRawMd = _articleContent;
+      window._serverLoadedMdSig = (typeof _quickMdSig === 'function') ? _quickMdSig(_articleContent) : '';
       window._currentEditFile = proj.article_file;
       window._currentEditPid = pid;
       window._mdEditMode = false;
@@ -4853,14 +4855,20 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button type="button" onclick="polishHoveredBlock(event)" style="border:none;background:#f5f3ff;color:#6d28d9;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer" title="就地弹出 AI 润色替换此段">✨ 润色</button>' +
         '<button type="button" onclick="quoteHoveredBlockToCoEdit(event)" style="border:none;background:#f8fafc;color:#475569;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer" title="将此段引用到右侧共创框提修改意见">💬 引用</button>' +
         '</div>';
-      stageHtml += '<div id="floating-edit-dock" style="display:none;position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:960;background:rgba(15,23,42,0.94);color:#fff;padding:8px 14px;border-radius:999px;box-shadow:0 10px 30px rgba(15,23,42,0.32);align-items:center;gap:8px;backdrop-filter:blur(8px);border:1px solid rgba(148,163,184,0.3)">' +
-        '<span id="autosave-live-indicator" style="font-size:12px;font-weight:700;color:#86efac;padding-left:4px">☁️ 实时自动保存已开启</span>' +
-        '<button type="button" onmousedown="event.preventDefault();document.execCommand(\'bold\');scheduleArticleAutosave()" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.1);color:#fff;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:800;cursor:pointer" title="选中文字加粗 (⌘B)">B 加粗</button>' +
-        '<button type="button" onmousedown="event.preventDefault();cleanBlockOrSelectionFormat()" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.1);color:#fde68a;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:600;cursor:pointer" title="格式刷：清除粘贴带入的杂乱字号/样式，统一成当前标题或正文格式">🖌️ 格式刷</button>' +
+      stageHtml += '<div id="floating-edit-dock" style="display:none;position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:960;background:rgba(15,23,42,0.95);color:#fff;padding:8px 14px;border-radius:999px;box-shadow:0 10px 30px rgba(15,23,42,0.34);align-items:center;gap:6px;flex-wrap:wrap;max-width:96vw;backdrop-filter:blur(8px);border:1px solid rgba(148,163,184,0.3)">' +
+        '<span id="autosave-live-indicator" style="font-size:11.5px;font-weight:700;color:#86efac;padding-left:4px;white-space:nowrap">☁️ 实时自动保存</span>' +
+        '<span style="color:rgba(148,163,184,0.4)">|</span>' +
+        '<button id="btn-dock-h2" type="button" onmousedown="event.preventDefault();setCurrentBlockTag(\'H2\')" style="border:1px solid rgba(147,197,253,0.45);background:rgba(59,130,246,0.16);color:#bfdbfe;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:800;cursor:pointer;white-space:nowrap" title="将光标所在行设为二级篇章标题 (##)">H2 篇章</button>' +
+        '<button id="btn-dock-h3" type="button" onmousedown="event.preventDefault();setCurrentBlockTag(\'H3\')" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="将光标所在行设为三级小节标题 (###)">H3 小节</button>' +
+        '<button id="btn-dock-p" type="button" onmousedown="event.preventDefault();setCurrentBlockTag(\'P\')" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap" title="将光标所在行恢复为普通正文段落">正文</button>' +
+        '<button id="btn-dock-quote" type="button" onmousedown="event.preventDefault();setCurrentBlockTag(\'BLOCKQUOTE\')" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap" title="将光标所在行设为引用块 (>)">❝ 引用</button>' +
+        '<button type="button" onmousedown="event.preventDefault();document.execCommand(\'bold\');scheduleArticleAutosave()" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.1);color:#fff;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap" title="选中文字加粗 (⌘B)">B 加粗</button>' +
+        '<button id="btn-format-painter" type="button" onmousedown="event.preventDefault();activateFormatPainter(false)" ondblclick="event.preventDefault();activateFormatPainter(true)" style="border:1px solid rgba(253,230,138,0.45);background:rgba(251,191,36,0.14);color:#fde68a;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="真正格式刷：先点源标题/段落，点一下格式刷（双击连续刷），再点目标段落即可刷成相同标题或加粗格式">🖌️ 格式刷</button>' +
+        '<button type="button" onmousedown="event.preventDefault();cleanBlockOrSelectionFormat()" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#cbd5e1;border-radius:6px;padding:3px 6px;font-size:11.5px;cursor:pointer" title="清除粘贴带入的杂乱字号/背景样式">🧹</button>' +
         '<button type="button" onclick="stepTypoSize(-1)" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11px;cursor:pointer" title="调小字号">A-</button>' +
         '<button type="button" onclick="stepTypoSize(1)" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11px;cursor:pointer" title="调大字号">A+</button>' +
-        '<button type="button" onclick="cancelVisualDirectEdit()" style="border:1px solid rgba(255,255,255,0.25);background:transparent;color:#cbd5e1;border-radius:999px;padding:4px 10px;font-size:11.5px;cursor:pointer" title="撤销本次打开编辑后的改动">↩ 撤销本次</button>' +
-        '<button id="btn-floating-save" type="button" onclick="saveArticleMdEdit()" style="border:none;background:#10b981;color:#fff;border-radius:999px;padding:5px 14px;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 2px 10px rgba(16,185,129,0.45)">✓ 完成并收起 (⌘S)</button>' +
+        '<button type="button" onclick="cancelVisualDirectEdit()" style="border:1px solid rgba(255,255,255,0.25);background:transparent;color:#cbd5e1;border-radius:999px;padding:4px 10px;font-size:11.5px;cursor:pointer;white-space:nowrap" title="撤销本次打开编辑后的改动">↩ 撤销本次</button>' +
+        '<button id="btn-floating-save" type="button" onclick="saveArticleMdEdit()" style="border:none;background:#10b981;color:#fff;border-radius:999px;padding:5px 14px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;box-shadow:0 2px 10px rgba(16,185,129,0.45)">✓ 完成并收起 (⌘S)</button>' +
         '</div>';
       stageHtml += '<div id="inline-polish-modal" style="display:none;position:fixed;inset:0;z-index:980;background:rgba(15,23,42,0.38);align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)this.style.display=\'none\'">' +
         '<div style="background:#fff;border-radius:14px;max-width:640px;width:100%;padding:18px 20px;box-shadow:0 20px 50px rgba(15,23,42,0.25);border:1px solid #ddd6fe">' +
@@ -4882,7 +4890,7 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button type="button" class="btn" style="font-size:12px" onclick="runInlineModalPolish()">🔄 换一版</button>' +
         '<button type="button" class="btn btn-primary" style="background:#059669;border-color:#059669;font-size:12px" onclick="applyInlineModalPolish()">💾 替换此段并保存</button></div></div>' +
         '</div></div>';
-      stageHtml += '<div id="article-editor" class="md-rendered" onpaste="handleArticlePlainPaste(event)" oninput="scheduleArticleAutosave()" oncompositionstart="window._imeComposing=true" oncompositionend="window._imeComposing=false;scheduleArticleAutosave()" onmousemove="handleArticleBlockHover(event)" ondblclick="handleArticleDblClickEdit(event)" onkeydown="handleArticleEditorKeydown(event)" style="margin:0 auto;padding:34px 42px 48px;overflow-wrap:break-word;word-break:break-word;outline:none;min-height:420px">';
+      stageHtml += '<div id="article-editor" class="md-rendered" onpaste="handleArticlePlainPaste(event)" oninput="scheduleArticleAutosave()" onmouseup="handleEditorFormatPainterMouseUp(event)" oncompositionstart="window._imeComposing=true" oncompositionend="window._imeComposing=false;scheduleArticleAutosave()" onmousemove="handleArticleBlockHover(event)" ondblclick="handleArticleDblClickEdit(event)" onkeydown="handleArticleEditorKeydown(event)" style="margin:0 auto;padding:34px 42px 48px;overflow-wrap:break-word;word-break:break-word;outline:none;min-height:420px">';
       stageHtml += renderMarkdown(_articleContent);
       stageHtml += '</div></div></div>';
       var _initEditSec = Number(proj.edit_seconds || 0) || 0;
@@ -5663,8 +5671,54 @@ function _normalizeInlineLatexMath(md) {
   return md;
 }
 
+function _healFragmentedMarkdownTables(md) {
+  var text = String(md || '');
+  if (text.indexOf('|') === -1) return text;
+  // 1) Collapse blank lines directly between consecutive |...| table lines
+  text = text.replace(/(\|[^\n]*\|)[ \t]*\n(?:[ \t]*\n)+(?=[ \t]*\|)/g, '$1\n');
+  // 2) Within each contiguous |...| block, keep header + at most ONE |:---| alignment row
+  var lines = text.split('\n');
+  var out = [];
+  var buf = [];
+  var sepRe = /^\|[\s\-:|]+\|$/;
+  function flushTbl() {
+    if (!buf.length) return;
+    var dataRows = [];
+    var firstSep = '';
+    for (var i = 0; i < buf.length; i++) {
+      var st = buf[i].trim();
+      if (sepRe.test(st)) {
+        if (!firstSep) firstSep = st;
+      } else {
+        dataRows.push(st);
+      }
+    }
+    if (dataRows.length >= 2 && firstSep) {
+      out.push(dataRows[0]);
+      out.push(firstSep);
+      for (var j = 1; j < dataRows.length; j++) out.push(dataRows[j]);
+    } else {
+      for (var k = 0; k < buf.length; k++) out.push(buf[k]);
+    }
+    buf = [];
+  }
+  for (var idx = 0; idx < lines.length; idx++) {
+    var ln = lines[idx];
+    var trimmed = ln.trim();
+    if (/^\|.+\|$/.test(trimmed)) {
+      buf.push(trimmed);
+    } else {
+      flushTbl();
+      out.push(ln);
+    }
+  }
+  flushTbl();
+  return out.join('\n');
+}
+
 function renderMarkdown(md) {
   if (!md) return '';
+  md = _healFragmentedMarkdownTables(md);
   md = _normalizeInlineLatexMath(md);
   // 先 escape HTML 特殊字符防 XSS
   var h = escapeHtml(md);
@@ -8893,15 +8947,170 @@ function handleArticlePlainPaste(e) {
   scheduleArticleAutosave();
 }
 
+var _BLOCK_TAG_LABELS = {
+  H1: '主标题 H1',
+  H2: '篇章标题 H2',
+  H3: '小节标题 H3',
+  H4: '四级标题 H4',
+  P: '普通正文',
+  BLOCKQUOTE: '引用块'
+};
+
+window._formatPainterState = null;
+
+function _getCurrentSelectionArticleBlock() {
+  var preview = document.getElementById('article-editor');
+  if (!preview) return null;
+  var sel = window.getSelection();
+  var node = (sel && sel.anchorNode) ? (sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode) : null;
+  if (!node || !preview.contains(node)) return null;
+  return _findTopLevelArticleBlock(node, preview);
+}
+
+function _updateDockActiveBlockBadge() {
+  if (!window._visualEditMode) return;
+  var blk = _getCurrentSelectionArticleBlock();
+  var tag = blk ? blk.tagName.toUpperCase() : '';
+  if (tag === 'DIV') tag = 'P';
+  var map = [
+    ['btn-dock-h2', 'H2'],
+    ['btn-dock-h3', 'H3'],
+    ['btn-dock-p', 'P'],
+    ['btn-dock-quote', 'BLOCKQUOTE']
+  ];
+  for (var i = 0; i < map.length; i++) {
+    var btn = document.getElementById(map[i][0]);
+    if (!btn) continue;
+    var active = (tag === map[i][1]);
+    btn.style.background = active ? '#2563eb' : (map[i][1] === 'H2' ? 'rgba(59,130,246,0.16)' : 'rgba(255,255,255,0.08)');
+    btn.style.color = active ? '#ffffff' : (map[i][1] === 'H2' ? '#bfdbfe' : '#e2e8f0');
+    btn.style.borderColor = active ? '#60a5fa' : (map[i][1] === 'H2' ? 'rgba(147,197,253,0.45)' : 'rgba(255,255,255,0.22)');
+  }
+}
+
+function setCurrentBlockTag(targetTag, explicitBlk) {
+  var preview = document.getElementById('article-editor');
+  if (!preview) return null;
+  if (!window._visualEditMode) {
+    toggleVisualDirectEdit(explicitBlk || null, null, null);
+  }
+  var blk = explicitBlk || _getCurrentSelectionArticleBlock();
+  if (!blk) {
+    __toast('请先把光标点到要修改的那一行文字里', 'info');
+    return null;
+  }
+  var curTag = blk.tagName.toUpperCase();
+  if (curTag === 'TABLE' || curTag === 'UL' || curTag === 'OL' || curTag === 'PRE') {
+    __toast('表格/列表/代码块暂不支持直接转为标题', 'info');
+    return blk;
+  }
+  targetTag = String(targetTag || 'P').toUpperCase();
+  var newEl = document.createElement(targetTag.toLowerCase());
+  if (/^H[1-4]$/.test(targetTag)) {
+    // Headings use pure text so we don't emit redundant **## 标题**
+    newEl.textContent = (blk.textContent || '').trim();
+  } else {
+    newEl.innerHTML = blk.innerHTML;
+  }
+  if (blk.parentNode) {
+    blk.parentNode.replaceChild(newEl, blk);
+  }
+  _placeCaretInBlock(newEl, null, null);
+  _updateDockActiveBlockBadge();
+  scheduleArticleAutosave();
+  __toast('✅ 已设为「' + (_BLOCK_TAG_LABELS[targetTag] || targetTag) + '」', 'success');
+  return newEl;
+}
+
+function cancelFormatPainter(silent) {
+  window._formatPainterState = null;
+  var btn = document.getElementById('btn-format-painter');
+  var preview = document.getElementById('article-editor');
+  if (btn) {
+    btn.textContent = '🖌️ 格式刷';
+    btn.style.background = 'rgba(251,191,36,0.14)';
+    btn.style.color = '#fde68a';
+    btn.style.borderColor = 'rgba(253,230,138,0.45)';
+  }
+  if (preview) preview.style.cursor = '';
+  if (!silent) __toast('已退出格式刷', 'info');
+}
+
+function activateFormatPainter(lockContinuous) {
+  var preview = document.getElementById('article-editor');
+  if (!preview || !window._visualEditMode) return;
+  if (window._formatPainterState && !lockContinuous) {
+    cancelFormatPainter(false);
+    return;
+  }
+  var blk = _getCurrentSelectionArticleBlock();
+  if (!blk) {
+    __toast('请先把光标放在想复制格式的标题或段落上，再点「🖌️ 格式刷」', 'info');
+    return;
+  }
+  var tag = blk.tagName.toUpperCase();
+  if (tag === 'DIV') tag = 'P';
+  if (!_BLOCK_TAG_LABELS[tag]) {
+    __toast('请先将光标放在标题（H2/H3）、正文或引用段落上再取样', 'info');
+    return;
+  }
+  var allBold = false;
+  if (tag === 'P') {
+    var rawTxt = (blk.textContent || '').trim();
+    var strongEl = blk.querySelector('strong, b');
+    if (strongEl && rawTxt && (strongEl.textContent || '').trim() === rawTxt) {
+      allBold = true;
+    }
+  }
+  window._formatPainterState = {
+    blockTag: tag,
+    allBold: allBold,
+    locked: !!lockContinuous
+  };
+  var lbl = _BLOCK_TAG_LABELS[tag] + (allBold ? '·整段加粗' : '');
+  var btn = document.getElementById('btn-format-painter');
+  if (btn) {
+    btn.textContent = '🖌️ 刷「' + lbl + '」' + (lockContinuous ? '🔒' : '…');
+    btn.style.background = '#f59e0b';
+    btn.style.color = '#0f172a';
+    btn.style.borderColor = '#fbbf24';
+  }
+  preview.style.cursor = 'copy';
+  __toast('🖌️ 已吸取「' + lbl + '」格式——现在直接点击目标段落即可刷上' + (lockContinuous ? '（连续模式，按 Esc 结束）' : ''), 'info');
+}
+
+function handleEditorFormatPainterMouseUp(e) {
+  if (!window._visualEditMode) return;
+  setTimeout(_updateDockActiveBlockBadge, 10);
+  var st = window._formatPainterState;
+  if (!st) return;
+  var preview = document.getElementById('article-editor');
+  if (!preview) return;
+  var blk = _findTopLevelArticleBlock(e.target, preview);
+  if (!blk) return;
+  var newEl = setCurrentBlockTag(st.blockTag, blk);
+  if (newEl && st.blockTag === 'P' && st.allBold) {
+    var plain = (newEl.textContent || '').trim();
+    if (plain) {
+      newEl.innerHTML = '<strong>' + escapeHtml(plain) + '</strong>';
+      scheduleArticleAutosave();
+    }
+  }
+  var lbl = _BLOCK_TAG_LABELS[st.blockTag] + (st.allBold ? '·整段加粗' : '');
+  __toast('🖌️ 已刷成「' + lbl + '」', 'success');
+  if (!st.locked) {
+    cancelFormatPainter(true);
+  }
+}
+
 function cleanBlockOrSelectionFormat() {
-  // 格式刷：一键清除光标所在段落/标题（或选中区域）里的杂乱外来样式，恢复原生统一格式
+  // 清除杂乱样式：一键清除光标所在段落/标题（或选中区域）里粘贴带入的杂乱外来样式
   var preview = document.getElementById('article-editor');
   if (!preview || !window._visualEditMode) return;
   var sel = window.getSelection();
   var node = (sel && sel.anchorNode) ? (sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode) : null;
   var blk = node ? _findTopLevelArticleBlock(node, preview) : null;
   if (blk) {
-    // 清除段内所有带 style 的 span/font 标签，保留纯文本或加粗语义
     var spans = blk.querySelectorAll('span, font');
     Array.prototype.forEach.call(spans, function(sp) {
       var txt = document.createTextNode(sp.textContent || '');
@@ -8911,16 +9120,15 @@ function cleanBlockOrSelectionFormat() {
     Array.prototype.forEach.call(blk.querySelectorAll('[style]'), function(el) {
       el.removeAttribute('style');
     });
-    // 如果当前块是 H1~H4，直接压成纯文本再保活标题统一样式
     if (/^H[1-4]$/i.test(blk.tagName)) {
       blk.textContent = blk.textContent;
     }
     scheduleArticleAutosave();
-    __toast('🖌️ 已清除杂乱样式，恢复当前段落统一格式', 'success');
+    __toast('🧹 已清除粘贴带入的杂乱样式', 'success');
   } else {
     document.execCommand('removeFormat');
     scheduleArticleAutosave();
-    __toast('🖌️ 已清除选中文字格式', 'success');
+    __toast('🧹 已清除选中文字格式', 'success');
   }
 }
 
@@ -8931,10 +9139,21 @@ function handleArticleEditorKeydown(e) {
       saveArticleMdEdit();
     }
   } else if (e.key === 'Escape' && window._visualEditMode) {
-    // 按 Esc 默认保存并退出编辑态（绝不丢字！）
     e.preventDefault();
+    if (window._formatPainterState) {
+      cancelFormatPainter(false);
+      return;
+    }
+    // 按 Esc 默认保存并退出编辑态（绝不丢字！）
     saveArticleMdEdit(true);
   }
+}
+
+if (!window._arFormatDockSelBound) {
+  window._arFormatDockSelBound = true;
+  document.addEventListener('selectionchange', function() {
+    if (window._visualEditMode) _updateDockActiveBlockBadge();
+  });
 }
 
 // 全局捕获 Cmd+S / Ctrl+S（防浏览器弹出“保存网页”框）以及点击正文外部区域自动保存退出
@@ -9197,15 +9416,22 @@ function _draftStorageKey(file) {
   return 'ai-radar-draft:' + String(file || '');
 }
 
+function _quickMdSig(s) {
+  var t = String(s || '').trim();
+  return t.length + ':' + t.slice(0, 40) + ':' + t.slice(-40);
+}
+
 function checkLocalUnsavedDraftRecovery() {
   if (!window._currentEditFile) return;
   try {
     var rawSaved = localStorage.getItem(_draftStorageKey(window._currentEditFile));
     if (!rawSaved) return;
     var obj = JSON.parse(rawSaved);
+    var curServerSig = _quickMdSig(window._currentRawMd || '');
+    window._serverLoadedMdSig = curServerSig;
     if (obj && obj.content && obj.content.trim() && obj.content.trim() !== (window._currentRawMd || '').trim()) {
-      // 若浏览器缓存比磁盘更新（如断网/重启瞬间敲的字），自动恢复并立刻静默落盘！
-      if (Date.now() - (obj.ts || 0) < 12 * 3600 * 1000) {
+      // 仅当浏览器草稿与当前服务端基线版本一致时才恢复，防止旧缓存覆盖服务端较新版本！
+      if (obj.baseSig && obj.baseSig === curServerSig && (Date.now() - (obj.ts || 0) < 12 * 3600 * 1000)) {
         window._currentRawMd = obj.content;
         var preview = document.getElementById('article-editor');
         var ta = document.getElementById('article-md-textarea');
@@ -9213,9 +9439,41 @@ function checkLocalUnsavedDraftRecovery() {
         if (ta && window._mdEditMode) ta.value = obj.content;
         _flushSilentAutosave(obj.content);
         __toast('☁️ 已从本地实时草稿自动恢复刚才未同步的修改', 'success');
+      } else {
+        localStorage.removeItem(_draftStorageKey(window._currentEditFile));
       }
     }
   } catch (e) {}
+}
+
+if (!window._arIdleTabSyncBound) {
+  window._arIdleTabSyncBound = true;
+  document.addEventListener('visibilitychange', async function() {
+    if (document.visibilityState !== 'visible') return;
+    if (!window._currentEditFile || window._visualEditMode || window._mdEditMode || window._autosaveDirty) return;
+    try {
+      var artResp = await fetch('/api/article-detail?file=' + encodeURIComponent(window._currentEditFile));
+      var artData = await artResp.json();
+      if (!artData || !artData.content) return;
+      var rawBody = artData.content;
+      if (rawBody.startsWith('---')) {
+        var fmEnd = rawBody.indexOf('---', 3);
+        if (fmEnd > 0) rawBody = rawBody.substring(fmEnd + 3).trim();
+      }
+      if (rawBody.trim() && rawBody.trim() !== (window._currentRawMd || '').trim()) {
+        window._currentRawMd = rawBody;
+        window._serverLoadedMdSig = _quickMdSig(rawBody);
+        try { localStorage.removeItem(_draftStorageKey(window._currentEditFile)); } catch (ce) {}
+        var ed = document.getElementById('article-editor');
+        var ta = document.getElementById('article-md-textarea');
+        if (ed) ed.innerHTML = renderMarkdown(rawBody);
+        if (ta) ta.value = rawBody;
+        if (typeof updateArticleLiveMetrics === 'function') updateArticleLiveMetrics(rawBody);
+        if (window._currentEditPid && typeof loadArticleVersions === 'function') loadArticleVersions(window._currentEditPid, window._currentEditFile);
+        if (window.__toast) window.__toast('🔄 已自动同步服务端最新版本', 'info');
+      }
+    } catch (se) {}
+  });
 }
 
 function scheduleArticleAutosave() {
@@ -9239,7 +9497,11 @@ function scheduleArticleAutosave() {
   if (typeof updateArticleLiveMetrics === 'function') updateArticleLiveMetrics(curMd);
   if (window._currentEditFile) {
     try {
-      localStorage.setItem(_draftStorageKey(window._currentEditFile), JSON.stringify({ content: curMd, ts: Date.now() }));
+      localStorage.setItem(_draftStorageKey(window._currentEditFile), JSON.stringify({
+        content: curMd,
+        baseSig: window._serverLoadedMdSig || '',
+        ts: Date.now()
+      }));
     } catch (e) {}
   }
 

@@ -3592,6 +3592,11 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
             cleaned_body = str(new_body).strip()
             try:
+                from article.dictation_writer import heal_fragmented_markdown_tables
+                cleaned_body = heal_fragmented_markdown_tables(cleaned_body)
+            except Exception:
+                pass
+            try:
                 from article.formatter import normalize_wechat_math
                 cleaned_body = normalize_wechat_math(cleaned_body)
             except Exception:
