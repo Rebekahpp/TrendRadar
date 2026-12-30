@@ -320,7 +320,7 @@ _LLM_PATHS = {
     "/api/video/generate-script", "/api/video/script-from-article",
     "/api/fetch-page-text", "/api/repurpose", "/api/generate-comments",
     "/api/scan-topics", "/api/competitors/scan", "/api/polish-section", "/api/article-chat-revise",
-    "/api/expand-section", "/api/apply-annotations",
+    "/api/expand-section", "/api/apply-annotations", "/api/side-ask-section",
 }
 
 def _rate_allow(client_id: str, path: str) -> bool:
@@ -3162,6 +3162,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._polish_article_section(body)
         elif path == "/api/expand-section":
             self._expand_article_section(body)
+        elif path == "/api/side-ask-section":
+            self._side_ask_article_section(body)
         elif path == "/api/article-annotations":
             self._mutate_article_annotations(body)
         elif path == "/api/apply-annotations":
@@ -3992,6 +3994,141 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             expanded = re.sub(r"^```(?:markdown|md)?\s*", "", expanded)
             expanded = re.sub(r"\s*```$", "", expanded).strip()
             self._json({"ok": True, "expanded": expanded, "expand_level": expand_level, "model": model})
+        except Exception as e:
+            self._json({"ok": False, "error": _safe_err(e)})
+
+    def _side_ask_article_section(self, body):
+        """Interactive Side-Ask on a single paragraph: honestly answer questions OR admit logical flaws & return a hot-fix."""
+        article_file = (body.get("file") or "").strip()
+        selection = (body.get("selection") or "").strip()
+        question = (body.get("question") or "").strip()
+        history = body.get("history") or []
+        is_list_item = bool(body.get("is_list_item"))
+
+        if not selection or not question:
+            self._json({"ok": False, "error": "selection and question required"})
+            return
+
+        full_body = (body.get("full_content") or "").strip()
+        if not full_body and article_file:
+            fpath = article_file if os.path.isabs(article_file) else os.path.join(CE_ROOT, article_file)
+            fpath = os.path.realpath(fpath)
+            if _is_safe_detail_path(fpath) and os.path.isfile(fpath):
+                try:
+                    with open(fpath, "r", encoding="utf-8") as f:
+                        raw = f.read()
+                    full_body = re.sub(r"^---\s*\n[\s\S]*?\n---\s*(?:\n+|$)", "", raw.strip())
+                except Exception:
+                    pass
+
+        ctx_before, ctx_after = "", ""
+        if full_body:
+            idx = full_body.find(selection)
+            if idx < 0:
+                anchor = re.sub(r"[*#>`~_\s\[\]()]+", "", selection)[:18]
+                if anchor:
+                    for m_p in re.finditer(r"[^\n]+", full_body):
+                        if anchor in re.sub(r"[*#>`~_\s\[\]()]+", "", m_p.group(0)):
+                            idx = m_p.start()
+                            break
+            if idx >= 0:
+                ctx_before = full_body[max(0, idx - 900):idx]
+                ctx_after = full_body[idx + len(selection):idx + len(selection) + 900]
+
+        cited_excerpts = []
+        cite_urls = re.findall(r"\[\[\d+\]\]\((https?://[^)\s]+)\)", selection)
+        if not cite_urls:
+            cite_urls = re.findall(r"\[[^\]]+\]\((https?://[^)\s]+)\)", selection)
+        seen_u = set()
+        for cu in cite_urls:
+            if cu in seen_u or len(cited_excerpts) >= 2:
+                continue
+            seen_u.add(cu)
+            try:
+                fetched = _fetch_and_cache_page_text(cu)
+                txt = (fetched.get("text") or "").strip() if isinstance(fetched, dict) else ""
+                if txt and len(txt) > 120:
+                    cited_excerpts.append(f"引用来源 {cu} 原文摘录：\n{txt[:2200]}")
+            except Exception:
+                pass
+
+        hist_txt = ""
+        if isinstance(history, list) and history:
+            h_lines = []
+            for h in history[-6:]:
+                if isinstance(h, dict):
+                    role_label = "老板追问" if h.get("role") == "user" else "编辑回答"
+                    h_lines.append(f"- {role_label}：{str(h.get('content') or '')[:400]}")
+            if h_lines:
+                hist_txt = "【本段前几轮追问记录】：\n" + "\n".join(h_lines) + "\n\n"
+
+        try:
+            from openai import OpenAI
+            from article.multi_model import (
+                GW_MODEL_BULK,
+                GW_MODEL_WRITER,
+                _is_thinking_model,
+                create_chat_completion,
+                resolve_gateway_credentials,
+            )
+
+            req_model = (body.get("model") or "").strip()
+            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
+            api_key, api_base = resolve_gateway_credentials(model)
+            if not api_key:
+                self._json({"ok": False, "error": "写作模型密钥未配置"})
+                return
+
+            fmt_hint = (
+                "原目标是一条 Markdown 列表项，revised_markdown 必须保持为单条以 `- ` 开头的清晰列表项。"
+                if is_list_item
+                else "revised_markdown 保持短段呼吸感（若超 130 字自然拆为 2 个短段）。"
+            )
+
+            prompt = (
+                "你是《蔚满漫行记》最坦诚的独立审校搭档（Side Ask）。老板正在指着正文里的某一段直接向你发问或拷问逻辑。\n"
+                "**核心原则：严禁替原稿狡辩硬圆！**\n"
+                "- 如果老板一针见血指出了原段的逻辑漏洞、论据撑不起论点（例如只证明了成本高却没证明效果差）、事实缺关键要素或表述含糊，必须将 `verdict` 设为 `\"flaw_detected\"`，第一句话直爽承认问题所在，并立刻在 `revised_markdown` 中修好这段。\n"
+                "- 如果原段逻辑与事实本身完全严密，老板只是询问背景知识、验证推演或做延伸确认，将 `verdict` 设为 `\"answer_only\"`，在 `answer` 里用 2～4 句大白话答透，同时在 `revised_markdown` 中给出一个可选的“顺手把这层解释补进本段”的升级稿（供老板按需点击采纳，不强制改动）。\n\n"
+                + (f"【上文语境】：\n{ctx_before}\n\n" if ctx_before else "")
+                + f"【当前被拷问的目标段落】：\n{selection}\n\n"
+                + (f"【下文语境】：\n{ctx_after}\n\n" if ctx_after else "")
+                + ("\n\n".join(cited_excerpts) + "\n\n" if cited_excerpts else "")
+                + hist_txt
+                + f"【老板本次发问】：\n{question}\n\n"
+                + f"格式约束：{fmt_hint} 原样保留目标段所有 `[[n]](https://...)` 引用链接；严禁纯数字反引号、严禁裸 `$`、严禁半角 `~`、严禁编造假数据或虚构小剧场。\n\n"
+                + "请严格输出合法纯 JSON（不要 markdown 代码块）：\n"
+                + '{"verdict":"answer_only 或 flaw_detected","flaw_summary":"若 flaw_detected 用1句话点明漏洞，否则空字符串","answer":"2～4句直白坦诚的回答","revised_markdown":"修复或可选补细后的完整替换段落 Markdown"}'
+            )
+
+            client = OpenAI(api_key=api_key, base_url=api_base, timeout=120.0)
+            max_tok = 10000 if _is_thinking_model(model) else 4000
+            resp = create_chat_completion(
+                client,
+                model=model,
+                messages=[
+                    {"role": "system", "content": "你是坦诚犀利的专栏逻辑审校官，严格输出纯 JSON，绝不护短狡辩。"},
+                    {"role": "user", "content": prompt},
+                ],
+                max_tokens=max_tok,
+                temperature=0.35,
+            )
+            raw_out = (resp.choices[0].message.content or "").strip()
+            raw_out = re.sub(r"^```(?:json)?\s*", "", raw_out)
+            raw_out = re.sub(r"\s*```$", "", raw_out)
+            m_obj = re.search(r"\{[\s\S]*\}", raw_out)
+            parsed = json.loads(m_obj.group(0) if m_obj else raw_out)
+            verdict = str(parsed.get("verdict") or "answer_only").strip()
+            if verdict not in ("answer_only", "flaw_detected"):
+                verdict = "answer_only"
+            self._json({
+                "ok": True,
+                "verdict": verdict,
+                "flaw_summary": str(parsed.get("flaw_summary") or "").strip(),
+                "answer": str(parsed.get("answer") or "").strip(),
+                "revised_markdown": str(parsed.get("revised_markdown") or "").strip(),
+                "model": model,
+            })
         except Exception as e:
             self._json({"ok": False, "error": _safe_err(e)})
 

@@ -4950,6 +4950,7 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button type="button" onclick="annotateHoveredBlock(event)" style="border:none;background:#fffbeb;color:#b45309;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;cursor:pointer" title="给这段挂批注修改意见；通篇看完后点顶部按钮一键按全部批注集中改稿">📝 批注</button>' +
         '<button type="button" onclick="polishHoveredBlock(event)" style="border:none;background:#f5f3ff;color:#6d28d9;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer" title="就地弹出 AI 润色替换此段">✨ 润色</button>' +
         '<button type="button" onclick="quoteHoveredBlockToCoEdit(event)" style="border:none;background:#f8fafc;color:#475569;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer" title="将此段引用到右侧共创框提修改意见">💬 引用</button>' +
+        '<button type="button" onclick="openSideAskForHoveredBlock(event)" style="border:none;background:#e0f2fe;color:#0369a1;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;cursor:pointer" title="Side Ask 段落即时问答/拷问逻辑：在小浮框直接回答；若确有逻辑漏洞直接坦诚承认并自动就地热改">❓ 问这段</button>' +
         '</div>';
       // 段落批注集中处理吸顶条（有待处理批注时自动出现）
       stageHtml += '<div id="annotations-batch-bar" style="display:none;position:sticky;top:0;z-index:30;padding:10px 18px;background:linear-gradient(90deg,#fffbeb,#fef3c7);border-bottom:1px solid #fcd34d;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">' +
@@ -9934,6 +9935,269 @@ async function runBatchApplyAnnotations() {
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '⚡ 按全部批注一键改稿'; }
   }
+}
+
+// ================================================================
+// ❓ Side Ask：段落即时问答与逻辑拷问（答得上直接答，有逻辑漏洞坦诚承认并自动热改）
+// ================================================================
+async function _hotReplaceSingleBlock(targetBlk, newMd, sourceType, changeSummary, modelUsed) {
+  var isLi = (targetBlk.tagName || '').toUpperCase() === 'LI';
+  var flashTargets = [];
+  var primaryNewBlk = targetBlk;
+
+  if (isLi) {
+    var cleanLiMd = String(newMd || '').trim().replace(/^(?:[-*+]|\d+\.)\s+/, '');
+    var tmpLi = document.createElement('div');
+    tmpLi.innerHTML = renderMarkdown('- ' + cleanLiMd);
+    var parsedLi = tmpLi.querySelector('li');
+    var preservedUi = [];
+    Array.prototype.forEach.call(targetBlk.querySelectorAll('[data-ui-ignore="1"]'), function(el) {
+      if (el.parentNode === targetBlk) preservedUi.push(el);
+    });
+    targetBlk.innerHTML = parsedLi ? parsedLi.innerHTML : renderMarkdown(cleanLiMd).replace(/^<p>|<\/p>$/g, '');
+    preservedUi.forEach(function(el) { targetBlk.appendChild(el); });
+    flashTargets.push(targetBlk);
+    primaryNewBlk = targetBlk;
+  } else {
+    var tmpWrap = document.createElement('div');
+    tmpWrap.innerHTML = renderMarkdown(String(newMd || '').trim());
+    var newNodes = Array.prototype.slice.call(tmpWrap.children);
+    if (newNodes.length > 0 && targetBlk.parentNode) {
+      newNodes.forEach(function(n) {
+        targetBlk.parentNode.insertBefore(n, targetBlk);
+        flashTargets.push(n);
+      });
+      primaryNewBlk = newNodes[newNodes.length - 1];
+      targetBlk.parentNode.removeChild(targetBlk);
+    }
+  }
+
+  flashTargets.forEach(function(el) {
+    el.style.transition = 'background-color 0.25s ease';
+    el.style.backgroundColor = '#dbeafe';
+    el.style.borderRadius = '6px';
+    setTimeout(function() {
+      el.style.transition = 'background-color 1.4s ease';
+      el.style.backgroundColor = '';
+    }, 700);
+  });
+
+  var updatedMd = _getCleanArticleBodyMd();
+  window._currentRawMd = updatedMd;
+  var mdArea = document.getElementById('article-md-textarea');
+  if (mdArea) mdArea.value = updatedMd;
+  if (typeof updateArticleStatusCounts === 'function') {
+    try { updateArticleStatusCounts(updatedMd); } catch (_e) {}
+  }
+
+  try {
+    var saveResp = await fetch('/api/save-article', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        file: window._currentEditFile || '',
+        content: updatedMd,
+        project_id: window._currentEditPid || 0,
+        source_type: sourceType || 'side_ask_autofix',
+        change_summary: changeSummary || 'Side Ask 段落问答热更新',
+        model_used: modelUsed || 'claude-sonnet-5'
+      })
+    });
+    var sd = await saveResp.json();
+    if (sd && sd.ok && window._currentEditPid && typeof loadArticleVersions === 'function') {
+      loadArticleVersions(window._currentEditPid, window._currentEditFile);
+    }
+  } catch (_e) {}
+  renderInlineAnnotations();
+  return primaryNewBlk;
+}
+
+function openSideAskForHoveredBlock(e) {
+  if (e) e.stopPropagation();
+  var blk = window._hoveredArticleBlock;
+  var editorEl = document.getElementById('article-editor');
+  if (!blk || !editorEl || !editorEl.contains(blk)) return;
+
+  // Close other open side-ask cards to keep focus clean
+  Array.prototype.forEach.call(editorEl.querySelectorAll('.para-side-ask-card'), function(n) {
+    if (n.parentNode) n.parentNode.removeChild(n);
+  });
+
+  var activeBlk = blk;
+  var history = [];
+
+  var card = document.createElement('div');
+  card.setAttribute('data-ui-ignore', '1');
+  card.className = 'para-side-ask-card';
+  card.style.cssText = 'margin:8px 0 14px;padding:12px 14px;border:1.5px solid #38bdf8;background:linear-gradient(180deg,#f0f9ff,#ffffff);border-radius:12px;box-shadow:0 8px 24px rgba(2,132,199,0.14);font-size:13px;line-height:1.6;color:#0f172a';
+
+  var quoteRaw = (blk.textContent || '').replace(/📝 批注：[\s\S]*$/, '').replace(/\s+/g, ' ').trim();
+  var shortQ = quoteRaw.length > 48 ? (quoteRaw.slice(0, 48) + '…') : quoteRaw;
+
+  var hdr = document.createElement('div');
+  hdr.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;color:#0369a1';
+  hdr.innerHTML = '<span><strong>❓ Side Ask 拷问本段</strong> <span style="color:#64748b">（「' + escapeHtml(shortQ) + '」）</span></span>';
+  var btnClose = document.createElement('button');
+  btnClose.type = 'button';
+  btnClose.textContent = '✕ 收起';
+  btnClose.style.cssText = 'border:1px solid #bae6fd;background:#fff;color:#0369a1;border-radius:6px;padding:1px 8px;font-size:11px;cursor:pointer';
+  btnClose.onclick = function() { if (card.parentNode) card.parentNode.removeChild(card); };
+  hdr.appendChild(btnClose);
+
+  var thread = document.createElement('div');
+  thread.style.cssText = 'display:flex;flex-direction:column;gap:8px;margin-bottom:8px;max-height:300px;overflow-y:auto';
+
+  var inputRow = document.createElement('div');
+  inputRow.style.cssText = 'display:flex;gap:8px;align-items:center';
+  var inp = document.createElement('input');
+  inp.type = 'text';
+  inp.placeholder = '直接提问或挑刺（例如：这段是不是只能证明成本高，没证明效果差？回车发送）';
+  inp.style.cssText = 'flex:1;padding:7px 11px;border:1px solid #7dd3fc;border-radius:8px;font-size:12.5px;background:#fff;color:#0f172a;outline:none';
+
+  var btnSend = document.createElement('button');
+  btnSend.type = 'button';
+  btnSend.textContent = '发送';
+  btnSend.style.cssText = 'border:none;background:#0284c7;color:#fff;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap';
+
+  function appendBubble(role, htmlText, extraNode) {
+    var b = document.createElement('div');
+    b.style.cssText = role === 'user'
+      ? 'align-self:flex-end;max-width:88%;padding:6px 10px;border-radius:10px 10px 2px 10px;background:#0284c7;color:#fff;font-size:12.5px'
+      : 'align-self:flex-start;width:100%;box-sizing:border-box;padding:8px 11px;border-radius:10px 10px 10px 2px;background:#fff;border:1px solid #e0f2fe;color:#0f172a;font-size:12.5px';
+    b.innerHTML = htmlText;
+    if (extraNode) b.appendChild(extraNode);
+    thread.appendChild(b);
+    thread.scrollTop = thread.scrollHeight;
+    return b;
+  }
+
+  async function submitQuestion() {
+    var q = inp.value.trim();
+    if (!q) { inp.focus(); return; }
+    inp.value = '';
+    inp.disabled = true;
+    btnSend.disabled = true;
+    btnSend.textContent = '思考中…';
+
+    appendBubble('user', escapeHtml(q));
+    var waitBubble = appendBubble('assistant', '<span style="color:#0369a1">⏳ 正在核对本段逻辑与一手出处…</span>');
+
+    try {
+      var curBlkMd = _blockToMarkdownSingle(activeBlk);
+      var isLi = (activeBlk.tagName || '').toUpperCase() === 'LI';
+      var resp = await fetch('/api/side-ask-section', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          file: window._currentEditFile || '',
+          project_id: window._currentEditPid || 0,
+          selection: curBlkMd,
+          full_content: _getCleanArticleBodyMd(),
+          question: q,
+          history: history,
+          is_list_item: isLi
+        })
+      });
+      var d = await resp.json();
+      if (!d.ok) throw new Error(d.error || '问答失败');
+
+      if (waitBubble && waitBubble.parentNode) waitBubble.parentNode.removeChild(waitBubble);
+      history.push({ role: 'user', content: q });
+      history.push({ role: 'assistant', content: d.answer || '' });
+
+      var actionWrap = document.createElement('div');
+      actionWrap.style.cssText = 'margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center';
+
+      if (d.verdict === 'flaw_detected' && d.revised_markdown) {
+        var prevMdSnapshot = curBlkMd;
+        activeBlk = await _hotReplaceSingleBlock(
+          activeBlk,
+          d.revised_markdown,
+          'side_ask_autofix',
+          'Side Ask 拷问发现逻辑漏洞自动热改：' + (d.flaw_summary || q).slice(0, 80),
+          d.model || 'claude-sonnet-5'
+        );
+        // Keep side-ask card pinned right below the newly replaced block
+        if ((activeBlk.tagName || '').toUpperCase() === 'LI') {
+          activeBlk.appendChild(card);
+        } else if (activeBlk.parentNode) {
+          activeBlk.parentNode.insertBefore(card, activeBlk.nextSibling);
+        }
+
+        var badgeHtml = '<div style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#fef3c7;color:#b45309;font-size:11px;font-weight:700;margin-bottom:5px">⚠️ 确实有逻辑缺口 · 已自动就地热改本段</div><br>' +
+          escapeHtml(d.answer || '');
+
+        var btnUndo = document.createElement('button');
+        btnUndo.type = 'button';
+        btnUndo.textContent = '↩ 撤回本次自动修改';
+        btnUndo.style.cssText = 'border:1px solid #cbd5e1;background:#f8fafc;color:#475569;border-radius:6px;padding:3px 9px;font-size:11.5px;cursor:pointer';
+        btnUndo.onclick = async function() {
+          btnUndo.disabled = true;
+          activeBlk = await _hotReplaceSingleBlock(activeBlk, prevMdSnapshot, 'side_ask_undo', '撤回 Side Ask 自动热改', 'human');
+          if ((activeBlk.tagName || '').toUpperCase() === 'LI') {
+            activeBlk.appendChild(card);
+          } else if (activeBlk.parentNode) {
+            activeBlk.parentNode.insertBefore(card, activeBlk.nextSibling);
+          }
+          btnUndo.textContent = '✓ 已恢复原段';
+          window.__toast && window.__toast('已撤回本次自动修改并恢复原段', 'info');
+        };
+        actionWrap.appendChild(btnUndo);
+        appendBubble('assistant', badgeHtml, actionWrap);
+        window.__toast && window.__toast('⚠️ Side Ask 抓到逻辑漏洞，已自动热更新该段并存新版本', 'success');
+      } else {
+        var okHtml = '<div style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#e0f2fe;color:#0369a1;font-size:11px;font-weight:700;margin-bottom:5px">💬 逻辑核验说明</div><br>' +
+          escapeHtml(d.answer || '');
+        if (d.revised_markdown) {
+          var btnAdopt = document.createElement('button');
+          btnAdopt.type = 'button';
+          btnAdopt.textContent = '✨ 把这层解释顺手融进本段';
+          btnAdopt.style.cssText = 'border:1px solid #10b981;background:#ecfdf5;color:#047857;border-radius:6px;padding:3px 9px;font-size:11.5px;font-weight:700;cursor:pointer';
+          btnAdopt.onclick = async function() {
+            btnAdopt.disabled = true;
+            btnAdopt.textContent = '热更新中…';
+            activeBlk = await _hotReplaceSingleBlock(activeBlk, d.revised_markdown, 'side_ask_adopt', '采纳 Side Ask 解释补细本段', d.model || 'claude-sonnet-5');
+            if ((activeBlk.tagName || '').toUpperCase() === 'LI') {
+              activeBlk.appendChild(card);
+            } else if (activeBlk.parentNode) {
+              activeBlk.parentNode.insertBefore(card, activeBlk.nextSibling);
+            }
+            btnAdopt.textContent = '✅ 已热更新进本段';
+            window.__toast && window.__toast('✅ 已将该解释顺手融进本段并保存新版本', 'success');
+          };
+          actionWrap.appendChild(btnAdopt);
+        }
+        appendBubble('assistant', okHtml, actionWrap.children.length ? actionWrap : null);
+      }
+    } catch (err) {
+      if (waitBubble && waitBubble.parentNode) waitBubble.parentNode.removeChild(waitBubble);
+      appendBubble('assistant', '<span style="color:#b91c1c">问答失败：' + escapeHtml(err.message || String(err)) + '</span>');
+    } finally {
+      inp.disabled = false;
+      btnSend.disabled = false;
+      btnSend.textContent = '发送';
+      inp.focus();
+    }
+  }
+
+  btnSend.onclick = submitQuestion;
+  inp.onkeydown = function(ev) {
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); submitQuestion(); }
+    if (ev.key === 'Escape') { ev.preventDefault(); if (card.parentNode) card.parentNode.removeChild(card); }
+  };
+
+  inputRow.appendChild(inp);
+  inputRow.appendChild(btnSend);
+  card.appendChild(hdr);
+  card.appendChild(thread);
+  card.appendChild(inputRow);
+
+  if ((blk.tagName || '').toUpperCase() === 'LI') {
+    blk.appendChild(card);
+  } else if (blk.parentNode) {
+    blk.parentNode.insertBefore(card, blk.nextSibling);
+  }
+  setTimeout(function() { inp.focus(); }, 20);
 }
 
 async function runInlineModalPolish() {
