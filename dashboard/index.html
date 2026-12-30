@@ -1743,6 +1743,7 @@ button { font-family: inherit; }
         <span id="ws-label" style="padding:2px 6px;border-radius:4px;background:#eff6ff;color:var(--primary);font-weight:600;cursor:pointer" onclick="switchWorkstation()">公众号工作台</span>
       </div>
       TrendRadar + Content Engine
+      <div id="sidebar-version-tag" style="margin-top:4px;font-size:10.5px;color:#64748b;font-family:ui-monospace,SFMono-Regular,Menlo,monospace"></div>
     </div>
   </aside>
 
@@ -1760,6 +1761,7 @@ button { font-family: inherit; }
           </div>
           <button class="btn" id="dictation-open-btn" onclick="openDictationModal()" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;border:none;font-weight:700;box-shadow:0 2px 8px rgba(15,118,110,0.25)">🎙️ 口述成文</button>
           <button class="btn btn-primary" id="curated-ingest-btn" onclick="openCuratedModal()">+ 投喂链接</button>
+          <button class="btn" id="app-version-badge" type="button" onclick="handleVersionBadgeClick()" style="font-size:11.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#f0fdf4;color:#166534;border-color:#bbf7d0;padding:5px 10px" title="当前前端版本与上线时间；点此立即检查线上新版本">🟢 检测版本中…</button>
           <button class="btn" onclick="loadAll(true)">&#8635; 刷新</button>
         </div>
       </div>
@@ -2026,6 +2028,82 @@ function _stripYamlFrontMatter(raw, outMeta) {
   return s;
 }
 
+window.__APP_BUILD_INFO__ = null;
+window._newAppBuildAvailable = false;
+try {
+  window.__APP_BUILD_INFO__ = __APP_BUILD_INFO_JSON__;
+} catch (_e) {
+  window.__APP_BUILD_INFO__ = null;
+}
+
+function _renderAppVersionBadge(info, hasUpdate, remoteInfo) {
+  var badge = document.getElementById('app-version-badge');
+  var sideTag = document.getElementById('sidebar-version-tag');
+  if (!info || !info.build_hash) return;
+  if (hasUpdate) {
+    window._newAppBuildAvailable = true;
+    var rLbl = (remoteInfo && remoteInfo.label) ? remoteInfo.label : '新版本';
+    if (badge) {
+      badge.textContent = '🚀 新版 ' + rLbl + ' 已上线 · 点此更新';
+      badge.style.background = '#fef3c7';
+      badge.style.color = '#92400e';
+      badge.style.borderColor = '#f59e0b';
+      badge.style.fontWeight = '700';
+      badge.title = '线上已部署新版本（' + rLbl + '），点击立即刷新页面加载最新按钮与功能';
+    }
+    return;
+  }
+  var shortTime = info.deployed_at ? (' · ' + info.deployed_at) : '';
+  if (badge) {
+    badge.textContent = '🟢 ' + (info.version || 'v2.8') + ' (' + (info.commit || info.build_hash) + ')';
+    badge.title = '当前页面版本：' + (info.label || '') + shortTime + (info.note ? ('\n更新内容：' + info.note) : '') + '\n点击立即核验线上是否有新版';
+  }
+  if (sideTag) {
+    sideTag.textContent = (info.version || 'v2.8') + ' · ' + (info.commit || info.build_hash) + shortTime;
+  }
+}
+
+async function checkAppBuildVersion(manualClick) {
+  try {
+    var r = await fetch('/api/version?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return false;
+    var remote = await r.json();
+    if (!window.__APP_BUILD_INFO__ || !window.__APP_BUILD_INFO__.build_hash) {
+      window.__APP_BUILD_INFO__ = remote;
+      _renderAppVersionBadge(remote, false);
+      return false;
+    }
+    if (remote && remote.build_hash && remote.build_hash !== window.__APP_BUILD_INFO__.build_hash) {
+      _renderAppVersionBadge(window.__APP_BUILD_INFO__, true, remote);
+      return true;
+    }
+    _renderAppVersionBadge(window.__APP_BUILD_INFO__, false);
+    if (manualClick && window.__toast) {
+      window.__toast('✅ 当前已是线上最新版 ' + (remote.label || '') + '（' + (remote.deployed_at || '') + '）', 'success');
+    }
+    return false;
+  } catch (_e) {
+    return false;
+  }
+}
+
+async function handleVersionBadgeClick() {
+  if (window._newAppBuildAvailable) {
+    window.location.reload();
+    return;
+  }
+  var hasNew = await checkAppBuildVersion(true);
+  if (hasNew) {
+    window.location.reload();
+  }
+}
+
+setTimeout(function() {
+  if (window.__APP_BUILD_INFO__) _renderAppVersionBadge(window.__APP_BUILD_INFO__, false);
+  else checkAppBuildVersion(false);
+}, 30);
+setInterval(function() { checkAppBuildVersion(false); }, 45000);
+
 async function fetchJSON(url, timeoutMs) {
   var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   var timer = ctrl ? setTimeout(function() { ctrl.abort(); }, timeoutMs || 15000) : null;
@@ -2034,6 +2112,12 @@ async function fetchJSON(url, timeoutMs) {
     if (ctrl) fetchOpts.signal = ctrl.signal;
     const r = await fetch(url, fetchOpts);
     if (timer) clearTimeout(timer);
+    try {
+      var srvBuild = r.headers.get('X-App-Build');
+      if (srvBuild && window.__APP_BUILD_INFO__ && window.__APP_BUILD_INFO__.build_hash && srvBuild !== window.__APP_BUILD_INFO__.build_hash) {
+        _renderAppVersionBadge(window.__APP_BUILD_INFO__, true, { label: srvBuild });
+      }
+    } catch (_be) {}
     if (!r.ok) { console.warn('[fetchJSON] HTTP ' + r.status + ' for ' + url); return []; }
     return await r.json();
   } catch(e) {
@@ -2044,6 +2128,14 @@ async function fetchJSON(url, timeoutMs) {
 }
 
 async function loadAll(forceRefreshCurrentView) {
+  // 点击顶栏「↻ 刷新」时若检测到线上有新版前端代码且当前未在手动编辑，直接整页重载拿到最新按钮与功能
+  if (forceRefreshCurrentView && !window._visualEditMode && !window._mdEditMode) {
+    var hasNewBuild = window._newAppBuildAvailable || (await checkAppBuildVersion(false));
+    if (hasNewBuild) {
+      window.location.reload();
+      return;
+    }
+  }
   const [news, rss, stats, filtered, dates] = await Promise.all([
     fetchJSON('/api/news'),
     fetchJSON('/api/rss'),

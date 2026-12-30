@@ -6504,6 +6504,11 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         params = parse_qs(parsed.query)
         date = params.get("date", [None])[0]
 
+        # /api/version 在鉴权之前响应，用于顶栏版本徽章与前端自动检测发版热更新
+        if path == "/api/version":
+            self._json(_get_app_build_info())
+            return
+
         # /api/me 在鉴权之前响应，前端用它做"是否已登录"探测
         if path == "/api/me":
             user = self._current_user() if _AUTH_CONFIGURED else "anonymous"
@@ -6685,6 +6690,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 text = text.replace("__SENTRY_FRONTEND_DSN__", _sentry_fe_dsn)
                 text = text.replace("__SENTRY_ENVIRONMENT__", _SENTRY_ENV)
                 text = text.replace("__SENTRY_RELEASE__", _SENTRY_RELEASE)
+                text = text.replace("__APP_BUILD_INFO_JSON__", json.dumps(_get_app_build_info(), ensure_ascii=False))
                 body = text.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -6746,9 +6752,70 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
         self.send_header("Pragma", "no-cache")
         self.send_header("Expires", "0")
+        try:
+            self.send_header("X-App-Build", _get_app_build_info().get("build_hash", ""))
+        except Exception:
+            pass
         self._send_security_headers()
         self.end_headers()
         self.wfile.write(body)
+
+
+_APP_BUILD_CACHE = {"key": None, "info": None}
+
+
+def _get_app_build_info():
+    """Return live dashboard build/version info (cached by index.html/server.py/build_info.json mtimes)."""
+    import hashlib as _hl
+    from datetime import timezone as _tz, timedelta as _td
+
+    idx_p = os.path.join(DASHBOARD_DIR, "index.html")
+    srv_p = os.path.join(DASHBOARD_DIR, "server.py")
+    info_p = os.path.join(DASHBOARD_DIR, "build_info.json")
+    key = tuple(
+        (os.path.getmtime(p), os.path.getsize(p)) if os.path.exists(p) else (0, 0)
+        for p in (idx_p, srv_p, info_p)
+    )
+    if _APP_BUILD_CACHE["key"] == key and _APP_BUILD_CACHE["info"]:
+        return _APP_BUILD_CACHE["info"]
+
+    h = _hl.sha256()
+    for p in (idx_p, srv_p):
+        if os.path.exists(p):
+            try:
+                with open(p, "rb") as f:
+                    h.update(f.read())
+            except Exception:
+                pass
+    build_hash = h.hexdigest()[:8]
+
+    bj_tz = _tz(_td(hours=8))
+    latest_mt = max((k[0] for k in key if k[0]), default=time.time())
+    deployed_at = datetime.fromtimestamp(latest_mt, tz=bj_tz).strftime("%m-%d %H:%M")
+
+    meta = {}
+    if os.path.exists(info_p):
+        try:
+            with open(info_p, "r", encoding="utf-8") as f:
+                meta = json.load(f) or {}
+        except Exception:
+            meta = {}
+
+    ver = str(meta.get("version") or "v2.8")
+    commit = str(meta.get("commit") or build_hash[:7])
+    dep_str = str(meta.get("deployed_at") or deployed_at)
+    note = str(meta.get("note") or "")
+    info = {
+        "version": ver,
+        "commit": commit,
+        "build_hash": build_hash,
+        "deployed_at": dep_str,
+        "note": note,
+        "label": f"{ver} · {commit}",
+    }
+    _APP_BUILD_CACHE["key"] = key
+    _APP_BUILD_CACHE["info"] = info
+    return info
 
     def log_message(self, fmt, *args):
         pass
