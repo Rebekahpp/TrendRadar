@@ -1114,6 +1114,8 @@ button { font-family: inherit; }
 .md-rendered th[data-align="center"], .md-rendered td[data-align="center"] { text-align:center; }
 .md-rendered tr:nth-child(even) { background:#f8fafc; }
 .md-rendered a { color:#3b82f6; text-decoration:underline; }
+.md-rendered a.md-cite-link { display:inline-block; font-size:0.74em; line-height:1.2; font-weight:700; color:#1d4ed8; background:#eff6ff; border:1px solid #bfdbfe; border-radius:4px; padding:0 4px; margin:0 1px; vertical-align:super; text-decoration:none; font-variant-numeric:tabular-nums; cursor:pointer; }
+.md-rendered a.md-cite-link:hover { background:#dbeafe; color:#1e3a8a; border-color:#93c5fd; }
 .md-rendered img, .md-rendered .md-article-img { max-width:100%; border-radius:8px; margin:0.8em 0; box-shadow:0 2px 8px rgba(0,0,0,0.1); }
 .md-rendered .md-img-wrap { text-align:center; margin:1.2em 0; }
 .md-rendered .md-image-placeholder { background:#f0f4ff; border:1px dashed #93c5fd; border-radius:8px; padding:12px 16px; margin:0.8em 0; color:#3b82f6; font-size:0.85em; text-align:center; }
@@ -3091,6 +3093,54 @@ async function copyArticle(filepath) {
     }
   } catch(e) {
     alert('复制失败: ' + e.message);
+  }
+}
+
+async function stripArticleInlineCitations(pid, articleFile) {
+  try {
+    var curMd = window._currentRawMd || '';
+    if (!curMd && articleFile) {
+      var resp = await fetch('/api/article-detail?file=' + encodeURIComponent(articleFile) + '&_v=' + Date.now(), { cache: 'no-store' });
+      var data = await resp.json();
+      curMd = _stripYamlFrontMatter((data && data.content) || '');
+    }
+    var citeRe = /\[(?:\\?\[)\d+(?:\\?\])\]\([^)\s]+\)/g;
+    var lines = curMd.split('\n');
+    var inFence = false;
+    var strippedCount = 0;
+    var cleanedLines = lines.map(function(ln) {
+      if (/^```/.test(ln.trim())) { inFence = !inFence; return ln; }
+      if (inFence) return ln;
+      return ln.replace(citeRe, function() { strippedCount++; return ''; });
+    });
+    if (strippedCount === 0) {
+      window.__toast && window.__toast('当前正文已无 [1][2] 引用标号', 'info');
+      return;
+    }
+    if (!confirm('确认从正文移除全部 ' + strippedCount + ' 处 [1][2] 核验引用超链接并保存？\n（提示：历史版本仍保留带链接版，且推送微信草稿箱时系统本来就会自动剥离。）')) {
+      return;
+    }
+    var cleaned = cleanedLines.join('\n');
+    window._currentRawMd = cleaned;
+    var ed = document.getElementById('article-editor');
+    var ta = document.getElementById('article-md-textarea');
+    if (ed) ed.innerHTML = renderMarkdown(cleaned);
+    if (ta) ta.value = cleaned;
+    var saveResp = await fetch('/api/save-article', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file: articleFile, content: cleaned, project_id: pid, change_summary: '核对完毕：手动剥离正文 ' + strippedCount + ' 处 [1][2] 引用超链接' })
+    });
+    var saveData = await saveResp.json();
+    if (saveData && (saveData.success || saveData.ok)) {
+      if (typeof updateArticleLiveMetrics === 'function') updateArticleLiveMetrics(cleaned);
+      if (pid && typeof loadArticleVersions === 'function') loadArticleVersions(pid, articleFile);
+      window.__toast && window.__toast('✅ 已剥离全部 ' + strippedCount + ' 处 [1][2] 引用超链接并保存', 'success');
+    } else {
+      window.__toast && window.__toast('保存失败：' + ((saveData && saveData.error) || '未知错误'), 'error');
+    }
+  } catch (e) {
+    window.__toast && window.__toast('剥离引用失败: ' + e.message, 'error');
   }
 }
 
@@ -5130,8 +5180,10 @@ async function _loadStageContentForProject(container, pid, stage) {
         stageHtml += '<button class="btn btn-primary" style="font-size:13px;width:100%;padding:10px" onclick="_updateProjectStage(' + pid + ',\'human_review\')">👤 进入人审</button>';
       }
       if (stage === 'human_review') {
+        stageHtml += '<div style="font-size:11px;color:#475569;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:6px;padding:6px 8px;line-height:1.5">🔗 正文中 <b>[1][2]</b> 可点击直达一手出处核验；<b>排版预览与推送微信草稿箱时会自动剥离全部标号与外链</b>。</div>';
         stageHtml += '<button class="btn btn-primary" style="font-size:13px;width:100%;padding:10px;background:#059669" onclick="_updateProjectStage(' + pid + ',\'ready\')">✅ 审核通过，进入待发布</button>';
         stageHtml += '<button class="btn btn-primary btn-wechat-publish" style="font-size:13px;width:100%;padding:10px;background:#1d4ed8" onclick="_publishArticle(' + pid + ')">📤 一键推送到微信公众号草稿箱</button>';
+        stageHtml += '<button class="btn" style="font-size:12px;width:100%" onclick="stripArticleInlineCitations(' + pid + ',\'' + escapeJs(proj.article_file) + '\')">🧹 核对完毕：从正文剥离 [1][2] 引用标号</button>';
       }
       stageHtml += '<button class="btn" style="font-size:12px;width:100%" onclick="reviewArticle(\'' + escapeJs(proj.article_file) + '\')">🤖 重新机审</button>';
       stageHtml += '<button class="btn" style="font-size:12px;width:100%" onclick="formatArticle(\'' + escapeJs(proj.article_file) + '\',\'auto\')">🎨 排版预览（含口述随笔）</button>';
@@ -5831,6 +5883,8 @@ function renderMarkdown(md) {
     s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1" class="md-article-img"/>');
     // image placeholder [IMAGE: xxx] (fallback for articles without generated images)
     s = s.replace(/\[IMAGE:\s*([^\]]+)\]/g, '<div class="md-image-placeholder">🖼 $1</div>');
+    // numbered verification citation badges [[1]](url) or [\[1\]](url) — must run BEFORE generic [text](url)
+    s = s.replace(/\[(?:\\?\[)(\d+)(?:\\?\])\]\(([^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="md-cite-link" data-cite="$1" title="点击核验一手出处 [$1]: $2">[$1]</a>');
     // links [text](url)
     s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
     // bold+italic ***text***
@@ -8937,6 +8991,10 @@ function _inlineDomToMd(node) {
   if (tag === 'CODE') return '`' + inner + '`';
   if (tag === 'A') {
     var href = node.getAttribute('href') || '';
+    if (node.classList && node.classList.contains('md-cite-link')) {
+      var cnum = node.getAttribute('data-cite') || inner.replace(/^\[|\]$/g, '').trim();
+      return '[[' + cnum + ']](' + href + ')';
+    }
     return '[' + inner + '](' + href + ')';
   }
   return inner;
