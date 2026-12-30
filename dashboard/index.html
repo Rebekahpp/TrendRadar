@@ -1556,9 +1556,9 @@ button { font-family: inherit; }
       if(o.status === 200 && o.body && o.body.success){
         hideLogin();
         window.__toast && window.__toast('登录成功', 'success');
-        // 登录成功后获取新的 CSRF token，再重新加载数据
+        // 登录成功后获取新的 CSRF token，再强制重新加载当前视图数据（含生产线与框架提案）
         checkAuth().then(function(){
-          if(typeof loadAll === 'function') { loadAll(); }
+          if(typeof loadAll === 'function') { loadAll(true); }
         });
       } else {
         errBox.textContent = (o.body && o.body.error) || '登录失败';
@@ -1758,7 +1758,7 @@ button { font-family: inherit; }
           </div>
           <button class="btn" id="dictation-open-btn" onclick="openDictationModal()" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;border:none;font-weight:700;box-shadow:0 2px 8px rgba(15,118,110,0.25)">🎙️ 口述成文</button>
           <button class="btn btn-primary" id="curated-ingest-btn" onclick="openCuratedModal()">+ 投喂链接</button>
-          <button class="btn" onclick="loadAll()">&#8635; 刷新</button>
+          <button class="btn" onclick="loadAll(true)">&#8635; 刷新</button>
         </div>
       </div>
 
@@ -1990,11 +1990,47 @@ function classifyTitle(title) {
   return null;
 }
 
+function _stripYamlFrontMatter(raw, outMeta) {
+  var s = String(raw || '');
+  if (!s.startsWith('---')) return s;
+  // Case A: standard closed YAML front matter (--- ... ---) strictly before any Markdown heading/table
+  var mClosed = s.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
+  if (mClosed) {
+    var fmLines = mClosed[1].split(/\r?\n/);
+    var looksValidYaml = fmLines.length <= 25 && !fmLines.some(function(l) {
+      return /^#{1,6}\s/.test(l) || /^\|/.test(l.trim());
+    });
+    if (looksValidYaml) {
+      if (outMeta && typeof outMeta === 'object') {
+        fmLines.forEach(function(line) {
+          var idx = line.indexOf(':');
+          if (idx > 0) outMeta[line.substring(0, idx).trim()] = line.substring(idx + 1).trim();
+        });
+      }
+      return s.substring(mClosed[0].length).trim();
+    }
+  }
+  // Case B: legacy unclosed YAML front matter (---\nkey: val\n\n# Heading) — never scan into | :--- | tables
+  var mUnclosed = s.match(/^---[ \t]*\r?\n((?:[a-zA-Z0-9_-]+[ \t]*:[^\r\n]*\r?\n)+)[ \t]*\r?\n/);
+  if (mUnclosed) {
+    if (outMeta && typeof outMeta === 'object') {
+      mUnclosed[1].split(/\r?\n/).forEach(function(line) {
+        var idx = line.indexOf(':');
+        if (idx > 0) outMeta[line.substring(0, idx).trim()] = line.substring(idx + 1).trim();
+      });
+    }
+    return s.substring(mUnclosed[0].length).trim();
+  }
+  return s;
+}
+
 async function fetchJSON(url, timeoutMs) {
   var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   var timer = ctrl ? setTimeout(function() { ctrl.abort(); }, timeoutMs || 15000) : null;
   try {
-    const r = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+    var fetchOpts = { cache: 'no-store' };
+    if (ctrl) fetchOpts.signal = ctrl.signal;
+    const r = await fetch(url, fetchOpts);
     if (timer) clearTimeout(timer);
     if (!r.ok) { console.warn('[fetchJSON] HTTP ' + r.status + ' for ' + url); return []; }
     return await r.json();
@@ -2005,7 +2041,7 @@ async function fetchJSON(url, timeoutMs) {
   }
 }
 
-async function loadAll() {
+async function loadAll(forceRefreshCurrentView) {
   const [news, rss, stats, filtered, dates] = await Promise.all([
     fetchJSON('/api/news'),
     fetchJSON('/api/rss'),
@@ -2029,8 +2065,21 @@ async function loadAll() {
   if (tbEl) tbEl.textContent = s.news_total + s.rss_total;
   const abEl = document.getElementById('ai-badge');
   if (abEl) abEl.textContent = aiFiltered.length;
-  // 严禁在用户正在阅读/编辑文章或查看框架提案时后台强刷 DOM 冲掉编辑内容！
-  if (window._visualEditMode || window._mdEditMode || currentView === 'analysis' || currentView === 'frameworks') {
+  // 严禁在用户正在编辑文章时强刷 DOM 冲掉未保存修改；
+  // 但重新登录或手动点「刷新」且非编辑态时，必须强制刷新当前生产线/框架提案视图！
+  if (window._visualEditMode || window._mdEditMode) {
+    return;
+  }
+  if (currentView === 'analysis') {
+    if (forceRefreshCurrentView && typeof loadAIAnalysis === 'function') {
+      loadAIAnalysis();
+    }
+    return;
+  }
+  if (currentView === 'frameworks') {
+    if (forceRefreshCurrentView && typeof renderContent === 'function') {
+      renderContent();
+    }
     return;
   }
   renderTags();
@@ -3034,7 +3083,7 @@ function showReviewResult(job) {
 
 async function copyArticle(filepath) {
   try {
-    var resp = await fetch('/api/article-detail?file=' + encodeURIComponent(filepath));
+    var resp = await fetch('/api/article-detail?file=' + encodeURIComponent(filepath), { cache: 'no-store' });
     var data = await resp.json();
     if (data.content) {
       await navigator.clipboard.writeText(data.content);
@@ -3380,7 +3429,7 @@ async function loadWechatPreview(htmlFile) {
   var area = document.getElementById('wechat-preview-area');
   if (!area) return;
   try {
-    var resp = await fetch('/api/article-detail?file=' + encodeURIComponent(htmlFile));
+    var resp = await fetch('/api/article-detail?file=' + encodeURIComponent(htmlFile), { cache: 'no-store' });
     var data = await resp.json();
     if (data.content) {
       window._lastWechatHTML = data.content;
@@ -3410,7 +3459,7 @@ async function copyWechatHtml(htmlFile) {
   } else {
     // 先尝试加载
     try {
-      var resp = await fetch('/api/article-detail?file=' + encodeURIComponent(htmlFile));
+      var resp = await fetch('/api/article-detail?file=' + encodeURIComponent(htmlFile), { cache: 'no-store' });
       var data = await resp.json();
       if (data.content) {
         window._lastWechatHTML = data.content;
@@ -4660,21 +4709,9 @@ async function _loadStageContentForProject(container, pid, stage) {
       var _articleContent = '';
       var _articleMeta = {};
       try {
-        var _artResp = await fetch('/api/article-detail?file=' + encodeURIComponent(proj.article_file));
+        var _artResp = await fetch('/api/article-detail?file=' + encodeURIComponent(proj.article_file) + '&_v=' + encodeURIComponent(proj.updated_at || Date.now()), { cache: 'no-store' });
         var _artData = await _artResp.json();
-        _articleContent = _artData.content || '';
-        // 解析 front matter — 只取前两个 --- 之间的内容作为 meta，其余全部保留
-        if (_articleContent.startsWith('---')) {
-          var _fmEnd = _articleContent.indexOf('---', 3);
-          if (_fmEnd > 0) {
-            var _fmBlock = _articleContent.substring(3, _fmEnd);
-            _fmBlock.split('\n').forEach(function(line) {
-              var idx = line.indexOf(':');
-              if (idx > 0) _articleMeta[line.substring(0,idx).trim()] = line.substring(idx+1).trim();
-            });
-            _articleContent = _articleContent.substring(_fmEnd + 3).trim();
-          }
-        }
+        _articleContent = _stripYamlFrontMatter(_artData.content || '', _articleMeta);
       } catch(ae) { _articleContent = '文章加载失败: ' + ae.message; }
 
       // 加载审核数据
@@ -4682,7 +4719,7 @@ async function _loadStageContentForProject(container, pid, stage) {
       var _sugs = [], _factuals = [];
       if (proj.review_file) {
         try {
-          var _rvResp = await fetch('/api/article-detail?file=' + encodeURIComponent(proj.review_file));
+          var _rvResp = await fetch('/api/article-detail?file=' + encodeURIComponent(proj.review_file), { cache: 'no-store' });
           var _rvData = await _rvResp.json();
           _revJson = JSON.parse(_rvData.content || '{}');
           _score = proj.review_score || _revJson.overall_score || 0;
@@ -5107,14 +5144,9 @@ async function _loadStageContentForProject(container, pid, stage) {
     // ===== 非审核阶段的文章展示（writing/ready/published）=====
     } else if (proj.article_file && stage !== 'analysis' && stage !== 'insights' && stage !== 'review' && stage !== 'human_review') {
       try {
-        var articleResp = await fetch('/api/article-detail?file=' + encodeURIComponent(proj.article_file));
+        var articleResp = await fetch('/api/article-detail?file=' + encodeURIComponent(proj.article_file) + '&_v=' + encodeURIComponent(proj.updated_at || Date.now()), { cache: 'no-store' });
         var articleData = await articleResp.json();
-        var articleContent = (articleData.content || '');
-        // 去掉 front matter — 只去前两个 ---，保留文章内的 --- 分隔线
-        if (articleContent.startsWith('---')) {
-          var _fmEnd2 = articleContent.indexOf('---', 3);
-          if (_fmEnd2 > 0) articleContent = articleContent.substring(_fmEnd2 + 3).trim();
-        }
+        var articleContent = _stripYamlFrontMatter(articleData.content || '');
         stageHtml += '<div style="margin-top:12px;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:white">' +
           '<div style="padding:10px 14px;background:#f0f9ff;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
           '<div style="font-size:13px;font-weight:700;color:#1e40af">📄 ' + escapeHtml(proj.article_title || '未命名文章') + '</div>' +
@@ -9504,14 +9536,10 @@ if (!window._arIdleTabSyncBound) {
     if (document.visibilityState !== 'visible') return;
     if (!window._currentEditFile || window._visualEditMode || window._mdEditMode || window._autosaveDirty) return;
     try {
-      var artResp = await fetch('/api/article-detail?file=' + encodeURIComponent(window._currentEditFile));
+      var artResp = await fetch('/api/article-detail?file=' + encodeURIComponent(window._currentEditFile) + '&_v=' + Date.now(), { cache: 'no-store' });
       var artData = await artResp.json();
       if (!artData || !artData.content) return;
-      var rawBody = artData.content;
-      if (rawBody.startsWith('---')) {
-        var fmEnd = rawBody.indexOf('---', 3);
-        if (fmEnd > 0) rawBody = rawBody.substring(fmEnd + 3).trim();
-      }
+      var rawBody = _stripYamlFrontMatter(artData.content);
       if (rawBody.trim() && rawBody.trim() !== (window._currentRawMd || '').trim()) {
         window._currentRawMd = rawBody;
         window._serverLoadedMdSig = _quickMdSig(rawBody);
@@ -10056,13 +10084,9 @@ async function sendArticleChatRevise(pid, articleFile) {
           if (inp) inp.value = '';
           if (btn) { btn.disabled = false; btn.textContent = '🚀 执行本轮修改'; }
           // Refresh live article preview & versions list without losing scroll position
-          var artResp = await fetch('/api/article-detail?file=' + encodeURIComponent(articleFile));
+          var artResp = await fetch('/api/article-detail?file=' + encodeURIComponent(articleFile) + '&_v=' + Date.now(), { cache: 'no-store' });
           var artData = await artResp.json();
-          var rawBody = artData.content || '';
-          if (rawBody.startsWith('---')) {
-            var fmEnd = rawBody.indexOf('---', 3);
-            if (fmEnd > 0) rawBody = rawBody.substring(fmEnd + 3).trim();
-          }
+          var rawBody = _stripYamlFrontMatter(artData.content || '');
           window._currentRawMd = rawBody;
           var ed = document.getElementById('article-editor');
           var ta = document.getElementById('article-md-textarea');
@@ -10382,13 +10406,9 @@ async function runArticleTransform(mode, saveAsNew) {
             if (typeof loadAIAnalysis === 'function') loadAIAnalysis();
           } else {
             try { localStorage.removeItem(_draftStorageKey(articleFile)); } catch (ce) {}
-            var artResp = await fetch('/api/article-detail?file=' + encodeURIComponent(articleFile));
+            var artResp = await fetch('/api/article-detail?file=' + encodeURIComponent(articleFile) + '&_v=' + Date.now(), { cache: 'no-store' });
             var artData = await artResp.json();
-            var rawBody = (artData && artData.content) || '';
-            if (rawBody.startsWith('---')) {
-              var fmEnd = rawBody.indexOf('---', 3);
-              if (fmEnd > 0) rawBody = rawBody.substring(fmEnd + 3).trim();
-            }
+            var rawBody = _stripYamlFrontMatter((artData && artData.content) || '');
             window._currentRawMd = rawBody;
             var ed = document.getElementById('article-editor');
             var ta = document.getElementById('article-md-textarea');

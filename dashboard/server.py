@@ -2674,7 +2674,7 @@ def list_analyses():
                 stage = "archived"
             results.append({
                 "file": f,
-                "topic": topic,
+                "topic": (proj["article_title"] or topic) if proj else topic,
                 "total_insights": total,
                 "models_succeeded": succeeded,
                 "timestamp": item_ts,
@@ -2705,7 +2705,7 @@ def list_analyses():
                 continue
             results.append({
                 "file": candidate,
-                "topic": data.get("topic", ""),
+                "topic": p["article_title"] or data.get("topic", ""),
                 "total_insights": data.get("total_insights", 0) or 0,
                 "models_succeeded": data.get("models_succeeded", 0) or 0,
                 "timestamp": data.get("timestamp", 0),
@@ -6219,6 +6219,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
         self._send_security_headers()
         self.end_headers()
         self.wfile.write(body)
