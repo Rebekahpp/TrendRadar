@@ -320,6 +320,7 @@ _LLM_PATHS = {
     "/api/video/generate-script", "/api/video/script-from-article",
     "/api/fetch-page-text", "/api/repurpose", "/api/generate-comments",
     "/api/scan-topics", "/api/competitors/scan", "/api/polish-section", "/api/article-chat-revise",
+    "/api/expand-section", "/api/apply-annotations",
 }
 
 def _rate_allow(client_id: str, path: str) -> bool:
@@ -3159,6 +3160,12 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._save_project_edit_time(body)
         elif path == "/api/polish-section":
             self._polish_article_section(body)
+        elif path == "/api/expand-section":
+            self._expand_article_section(body)
+        elif path == "/api/article-annotations":
+            self._mutate_article_annotations(body)
+        elif path == "/api/apply-annotations":
+            self._apply_article_annotations(body)
         elif path == "/api/article-chat-revise":
             self._article_chat_revise(body)
         elif path == "/api/article-rollback":
@@ -3569,20 +3576,21 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 old_raw = f.read()
 
             front_matter = ""
-            m_body_h1 = re.search(r"^#\s+(.+)$", str(new_body).strip(), re.M)
+            stripped_new = re.sub(r"^---\s*\n[\s\S]*?\n---\s*(?:\n+|$)", "", str(new_body).strip())
+            m_body_h1 = re.search(r"^#\s+(.+)$", stripped_new, re.M)
             if old_raw.startswith("---"):
-                fm_end = old_raw.find("---", 3)
-                if fm_end > 0:
-                    fm_text = old_raw[3:fm_end]
-                    fm_text = re.sub(r"word_count:\s*\d+", f"word_count: {len(new_body)}", fm_text)
+                m_fm = re.match(r"^---\s*\n([\s\S]*?)\n---\s*(?:\n|$)", old_raw)
+                if m_fm:
+                    fm_text = m_fm.group(1)
+                    fm_text = re.sub(r"word_count:\s*\d+", f"word_count: {len(stripped_new)}", fm_text)
                     if m_body_h1:
                         fm_text = re.sub(
                             r"^title:\s*.*$",
-                            f"title: {m_body_h1.group(1).strip()}",
+                            f'title: "{m_body_h1.group(1).strip().replace(chr(34), chr(39))}"',
                             fm_text,
                             flags=re.M,
                         )
-                    front_matter = f"---{fm_text}---\n\n"
+                    front_matter = f"---\n{fm_text}\n---\n\n"
 
             if project_id:
                 try:
@@ -3590,7 +3598,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 except Exception:
                     pass
 
-            cleaned_body = str(new_body).strip()
+            cleaned_body = stripped_new
             try:
                 from article.dictation_writer import heal_fragmented_markdown_tables
                 cleaned_body = heal_fragmented_markdown_tables(cleaned_body)
@@ -3642,9 +3650,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                             pid_int,
                             cleaned_body.strip(),
                             source_type=str(body.get("source_type") or "manual"),
-                            user_instruction=str(body.get("note") or "手动编辑 / 局部润色保存"),
-                            change_summary="人工直接编辑或局部润色落盘保存",
-                            model_used="human",
+                            user_instruction=str(body.get("note") or body.get("change_summary") or "手动编辑 / 局部润色保存"),
+                            change_summary=str(body.get("change_summary") or "人工直接编辑或局部润色落盘保存"),
+                            model_used=str(body.get("model_used") or "human"),
                         )
                 except Exception:
                     pass
@@ -3745,6 +3753,380 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             )
             polished = (resp.choices[0].message.content or "").strip()
             self._json({"ok": True, "polished": polished, "model": model})
+        except Exception as e:
+            self._json({"ok": False, "error": _safe_err(e)})
+
+    def _ensure_annotations_table(self, conn):
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS article_annotations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER NOT NULL,
+                article_file TEXT DEFAULT '',
+                anchor_quote TEXT NOT NULL,
+                block_md TEXT DEFAULT '',
+                note TEXT NOT NULL,
+                status TEXT DEFAULT 'open',
+                created_at TEXT DEFAULT '',
+                updated_at TEXT DEFAULT ''
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_art_ann_pid_status ON article_annotations(project_id, status)"
+        )
+
+    def _get_article_annotations(self, project_id):
+        try:
+            pid = int(project_id or 0)
+            if pid <= 0:
+                self._json({"ok": True, "annotations": []})
+                return
+            conn = _workflow_conn()
+            conn.row_factory = sqlite3.Row
+            self._ensure_annotations_table(conn)
+            rows = conn.execute(
+                """
+                SELECT id, project_id, article_file, anchor_quote, block_md, note, status, created_at, updated_at
+                FROM article_annotations
+                WHERE project_id = ? AND status = 'open'
+                ORDER BY id ASC
+                """,
+                (pid,),
+            ).fetchall()
+            conn.close()
+            self._json({"ok": True, "annotations": [dict(r) for r in rows]})
+        except Exception as e:
+            self._json({"ok": False, "error": _safe_err(e)})
+
+    def _mutate_article_annotations(self, body):
+        """Create, update, delete, or clear open paragraph annotations in workflow.db."""
+        action = str(body.get("action") or "upsert").strip().lower()
+        pid = int(body.get("project_id") or 0)
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            conn = _workflow_conn()
+            conn.row_factory = sqlite3.Row
+            self._ensure_annotations_table(conn)
+
+            if action == "delete":
+                ann_id = int(body.get("id") or 0)
+                if ann_id <= 0:
+                    conn.close()
+                    self._json({"ok": False, "error": "id required"})
+                    return
+                conn.execute("DELETE FROM article_annotations WHERE id = ?", (ann_id,))
+                conn.commit()
+                rows = conn.execute(
+                    "SELECT id, project_id, article_file, anchor_quote, block_md, note, status, created_at, updated_at FROM article_annotations WHERE project_id = ? AND status = 'open' ORDER BY id ASC",
+                    (pid,),
+                ).fetchall() if pid > 0 else []
+                conn.close()
+                self._json({"ok": True, "annotations": [dict(r) for r in rows]})
+                return
+
+            if action == "clear_open":
+                if pid <= 0:
+                    conn.close()
+                    self._json({"ok": False, "error": "project_id required"})
+                    return
+                conn.execute(
+                    "UPDATE article_annotations SET status = 'dismissed', updated_at = ? WHERE project_id = ? AND status = 'open'",
+                    (now, pid),
+                )
+                conn.commit()
+                conn.close()
+                self._json({"ok": True, "annotations": []})
+                return
+
+            # Default: upsert
+            ann_id = int(body.get("id") or 0)
+            note = str(body.get("note") or "").strip()
+            anchor_quote = str(body.get("anchor_quote") or "").strip()[:240]
+            block_md = str(body.get("block_md") or "").strip()[:4000]
+            article_file = str(body.get("file") or body.get("article_file") or "").strip()
+            if pid <= 0 or not note:
+                conn.close()
+                self._json({"ok": False, "error": "project_id and note required"})
+                return
+
+            if ann_id > 0:
+                conn.execute(
+                    "UPDATE article_annotations SET note = ?, anchor_quote = COALESCE(NULLIF(?, ''), anchor_quote), block_md = COALESCE(NULLIF(?, ''), block_md), updated_at = ? WHERE id = ?",
+                    (note, anchor_quote, block_md, now, ann_id),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    INSERT INTO article_annotations (project_id, article_file, anchor_quote, block_md, note, status, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, 'open', ?, ?)
+                    """,
+                    (pid, article_file, anchor_quote, block_md, note, now, now),
+                )
+                ann_id = cur.lastrowid
+            conn.commit()
+            rows = conn.execute(
+                "SELECT id, project_id, article_file, anchor_quote, block_md, note, status, created_at, updated_at FROM article_annotations WHERE project_id = ? AND status = 'open' ORDER BY id ASC",
+                (pid,),
+            ).fetchall()
+            conn.close()
+            self._json({"ok": True, "id": ann_id, "annotations": [dict(r) for r in rows]})
+        except Exception as e:
+            self._json({"ok": False, "error": _safe_err(e)})
+
+    def _expand_article_section(self, body):
+        """Expand a single paragraph or list item in place with concrete missing facts/mechanisms (iterative depth)."""
+        article_file = (body.get("file") or "").strip()
+        selection = (body.get("selection") or "").strip()
+        expand_level = max(1, min(5, int(body.get("expand_level") or 1)))
+        is_list_item = bool(body.get("is_list_item"))
+
+        if not selection or len(selection) < 6:
+            self._json({"ok": False, "error": "目标段落内容过短，无法展开"})
+            return
+        if len(selection) > 6000:
+            self._json({"ok": False, "error": "单段展开请控制在 6000 字以内"})
+            return
+
+        full_body = (body.get("full_content") or "").strip()
+        if not full_body and article_file:
+            fpath = article_file if os.path.isabs(article_file) else os.path.join(CE_ROOT, article_file)
+            fpath = os.path.realpath(fpath)
+            if _is_safe_detail_path(fpath) and os.path.isfile(fpath):
+                try:
+                    with open(fpath, "r", encoding="utf-8") as f:
+                        raw = f.read()
+                    full_body = re.sub(r"^---\s*\n[\s\S]*?\n---\s*(?:\n+|$)", "", raw.strip())
+                except Exception:
+                    pass
+
+        ctx_before, ctx_after = "", ""
+        if full_body:
+            idx = full_body.find(selection)
+            if idx < 0:
+                anchor = re.sub(r"[*#>`~_\s\[\]()]+", "", selection)[:18]
+                if anchor:
+                    for m_p in re.finditer(r"[^\n]+", full_body):
+                        if anchor in re.sub(r"[*#>`~_\s\[\]()]+", "", m_p.group(0)):
+                            idx = m_p.start()
+                            break
+            if idx >= 0:
+                ctx_before = full_body[max(0, idx - 900):idx]
+                ctx_after = full_body[idx + len(selection):idx + len(selection) + 900]
+
+        # Best-effort primary URL grounding if the target block cites [[n]](https://...)
+        cited_excerpts = []
+        cite_urls = re.findall(r"\[\[\d+\]\]\((https?://[^)\s]+)\)", selection)
+        if not cite_urls:
+            cite_urls = re.findall(r"\[[^\]]+\]\((https?://[^)\s]+)\)", selection)
+        seen_u = set()
+        for cu in cite_urls:
+            if cu in seen_u or len(cited_excerpts) >= 2:
+                continue
+            seen_u.add(cu)
+            try:
+                fetched = _fetch_and_cache_page_text(cu)
+                txt = (fetched.get("text") or "").strip() if isinstance(fetched, dict) else ""
+                if txt and len(txt) > 120:
+                    cited_excerpts.append(f"来源 {cu} 原文摘录：\n{txt[:2200]}")
+            except Exception:
+                pass
+
+        try:
+            from openai import OpenAI
+            from article.multi_model import (
+                GW_MODEL_BULK,
+                GW_MODEL_WRITER,
+                _is_thinking_model,
+                create_chat_completion,
+                resolve_gateway_credentials,
+            )
+
+            req_model = (body.get("model") or "").strip()
+            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
+            api_key, api_base = resolve_gateway_credentials(model)
+            if not api_key:
+                self._json({"ok": False, "error": "写作模型密钥未配置"})
+                return
+
+            depth_guide = (
+                "本次为【第 1 层补细】：不了解背景的冷读者读这段时信息要素太少。请补齐「具体是谁/哪几个代表对象、到底怎么运作或怎么出事、最直观的具体表现或数据对比」，字数扩展到原段的约 1.6～2.3 倍，严禁用空洞形容词水字数。"
+                if expand_level == 1
+                else f"本次为【第 {expand_level} 层深度补细（用户已看过上一版展开，仍觉得不够清楚）】：请在保留上一版全部具体信息的基础上，再往深拆一层「真实案例画面、具体因果步骤或关键对照组细节」，让完全没听过这事的读者一看就懂，绝不原地车轱辘重复。"
+            )
+            format_guide = (
+                "原目标是一条 Markdown 列表项，请保持为**单条以 `- ` 开头的清晰列表项**（不要拆成多段或加二级标题），加粗关键词提亮可读性。"
+                if is_list_item
+                else "如果展开后超过 130 字，请自然拆成 2 个紧咬逻辑的短段（每段 65～120 字，适配微信手机竖屏阅读），绝不输出一大坨密墙。"
+            )
+
+            prompt = (
+                "你是一位极重信息密度与事实严谨度的中文深度科技专栏主编。读者点选了文章中的某一段并要求「写详细一点」，"
+                "因为这段话压缩得太狠、缺少关键背景要素，不了解该事件的普通读者看不明白。\n\n"
+                f"【展开层级要求】：{depth_guide}\n"
+                f"【排版格式要求】：{format_guide}\n\n"
+                + (f"【上文语境（仅作衔接参考，不要重复输出）】：\n{ctx_before}\n\n" if ctx_before else "")
+                + f"【需要写得更详细的目标段落】：\n{selection}\n\n"
+                + (f"【下文语境（仅作衔接参考，不要重复输出）】：\n{ctx_after}\n\n" if ctx_after else "")
+                + ("\n\n".join(cited_excerpts) + "\n\n" if cited_excerpts else "")
+                + "铁律（必须 100% 遵守）：\n"
+                "1. **真实具体、零编造**：只补充有确凿公开事实或上方原文摘录支撑的细节、项目名、机理与例子；严禁编造虚构人物故事（如「某实习生」「会议室安静了」）或拍脑袋假数字；\n"
+                "2. **原样保留全部引用超链接**：目标段落里已有的 `[[n]](https://...)` 引用标号必须完整保留在对应事实后面，不得丢失或改动序号；\n"
+                "3. **零排版雷区**：严禁使用纯数字反引号胶囊（如 `99.4%`），严禁裸 `$`（请写「美元」），严禁半角 `~`（请写「～」），全段破折号不超过 1 处；\n"
+                "4. **只直接输出替换后的目标段落 Markdown 正文**，不要任何开场白、引号或说明。"
+            )
+
+            client = OpenAI(api_key=api_key, base_url=api_base, timeout=120.0)
+            max_tok = 12000 if _is_thinking_model(model) else 4000
+            resp = create_chat_completion(
+                client,
+                model=model,
+                messages=[
+                    {"role": "system", "content": "你是严谨老辣的中文深度科技主笔，只输出展开后的替换段落 Markdown 本身。"},
+                    {"role": "user", "content": prompt},
+                ],
+                max_tokens=max_tok,
+                temperature=0.45,
+            )
+            expanded = (resp.choices[0].message.content or "").strip()
+            expanded = re.sub(r"^```(?:markdown|md)?\s*", "", expanded)
+            expanded = re.sub(r"\s*```$", "", expanded).strip()
+            self._json({"ok": True, "expanded": expanded, "expand_level": expand_level, "model": model})
+        except Exception as e:
+            self._json({"ok": False, "error": _safe_err(e)})
+
+    def _apply_article_annotations(self, body):
+        """Apply all open paragraph annotations for a project in one coherent surgical revision pass."""
+        project_id = int(body.get("project_id") or 0)
+        article_file = (body.get("file") or "").strip()
+        req_model = (body.get("model") or "").strip()
+        if project_id <= 0 or not article_file:
+            self._json({"ok": False, "error": "project_id and file required"})
+            return
+
+        fpath = article_file if os.path.isabs(article_file) else os.path.join(CE_ROOT, article_file)
+        fpath = os.path.realpath(fpath)
+        if not _is_safe_detail_path(fpath) or not fpath.endswith(".md") or not os.path.isfile(fpath):
+            self._json({"ok": False, "error": "article file not found or access denied"})
+            return
+
+        try:
+            conn = _workflow_conn()
+            conn.row_factory = sqlite3.Row
+            self._ensure_annotations_table(conn)
+            ann_rows = conn.execute(
+                "SELECT id, anchor_quote, block_md, note FROM article_annotations WHERE project_id = ? AND status = 'open' ORDER BY id ASC",
+                (project_id,),
+            ).fetchall()
+            conn.close()
+            if not ann_rows:
+                self._json({"ok": False, "error": "当前文章没有待处理的段落批注"})
+                return
+
+            with open(fpath, "r", encoding="utf-8") as f:
+                old_raw = f.read()
+
+            front_matter = ""
+            cur_body = old_raw
+            if old_raw.startswith("---"):
+                m_fm = re.match(r"^---\s*\n([\s\S]*?)\n---\s*(?:\n+|$)", old_raw)
+                if m_fm:
+                    front_matter = f"---\n{m_fm.group(1)}\n---\n\n"
+                    cur_body = old_raw[m_fm.end():].strip()
+
+            override_body = (body.get("full_content") or "").strip()
+            if override_body:
+                cur_body = re.sub(r"^---\s*\n[\s\S]*?\n---\s*(?:\n+|$)", "", override_body)
+
+            ann_lines = []
+            for idx, r in enumerate(ann_rows, 1):
+                blk_ref = (r["block_md"] or r["anchor_quote"] or "").strip()
+                ann_lines.append(f"【批注 #{idx}】\n- 对应原文段落：{blk_ref[:600]}\n- 老板修改要求：{r['note']}")
+
+            from openai import OpenAI
+            from article.multi_model import (
+                GW_MODEL_BULK,
+                GW_MODEL_WRITER,
+                _is_thinking_model,
+                create_chat_completion,
+                resolve_gateway_credentials,
+            )
+
+            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
+            api_key, api_base = resolve_gateway_credentials(model)
+            if not api_key:
+                self._json({"ok": False, "error": "写作模型密钥未配置"})
+                return
+
+            prompt = (
+                "你是《蔚满漫行记》专栏主笔。老板通篇审阅完下面这篇文章，在具体段落挂了若干条精准批注。"
+                "请你**严格按每一条批注逐一落实修改，且绝对不要乱改未被批注的其他段落**。\n\n"
+                "【老板全部待处理批注】：\n" + "\n\n".join(ann_lines) + "\n\n"
+                "【当前全文 Markdown】：\n" + cur_body + "\n\n"
+                "铁律：\n"
+                "1. 100% 落实上述每一条批注（若要求写详细就补齐具体背景要素、案例与因果；若要求删改就利落删改）；\n"
+                "2. 未被批注的段落、表格、小标题、以及全文已有的 `[[n]](https://...)` 引用超链接必须原样完整保留；\n"
+                "3. 保持手机竖屏短段（单段尽量 ≤ 120 字）、零纯数字反引号、零裸 `$`、零半角 `~`、零虚构职场小剧场；\n"
+                "4. **只直接输出修改后的完整正文 Markdown（从 `# 标题` 开始，不要加 YAML 头或任何解释性前缀）**。"
+            )
+
+            client = OpenAI(api_key=api_key, base_url=api_base, timeout=180.0)
+            max_tok = 20000 if _is_thinking_model(model) else 12000
+            resp = create_chat_completion(
+                client,
+                model=model,
+                messages=[
+                    {"role": "system", "content": "你是严谨克制的中文科技专栏主笔，只输出按批注精修后的完整文章 Markdown。"},
+                    {"role": "user", "content": prompt},
+                ],
+                max_tokens=max_tok,
+                temperature=0.35,
+            )
+            revised = (resp.choices[0].message.content or "").strip()
+            revised = re.sub(r"^```(?:markdown|md)?\s*", "", revised)
+            revised = re.sub(r"\s*```$", "", revised)
+            revised = re.sub(r"^---\s*\n[\s\S]*?\n---\s*(?:\n+|$)", "", revised).strip()
+            if len(revised) < max(400, int(len(cur_body) * 0.45)):
+                self._json({"ok": False, "error": "模型返回正文疑似截断，已取消覆盖以保护原稿"})
+                return
+
+            try:
+                _ensure_initial_revision(project_id, fpath)
+            except Exception:
+                pass
+
+            with open(fpath, "w", encoding="utf-8") as f:
+                f.write(front_matter + revised + "\n")
+
+            summary = f"按 {len(ann_rows)} 条段落批注集中改稿：" + "；".join(r["note"][:24] for r in ann_rows[:4])
+            _record_article_revision(
+                project_id,
+                revised,
+                source_type="batch_annotations",
+                user_instruction="\n".join(ann_lines),
+                change_summary=summary[:240],
+                model_used=model,
+            )
+
+            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            conn2 = _workflow_conn()
+            self._ensure_annotations_table(conn2)
+            ids = [int(r["id"]) for r in ann_rows]
+            conn2.execute(
+                f"UPDATE article_annotations SET status = 'resolved', updated_at = ? WHERE id IN ({','.join('?' for _ in ids)})",
+                [now] + ids,
+            )
+            conn2.commit()
+            conn2.close()
+
+            _audit(self._audit_actor(), "article.apply_annotations", target=os.path.basename(fpath), detail=f"count={len(ann_rows)}")
+            self._json({
+                "ok": True,
+                "content": revised,
+                "resolved_count": len(ann_rows),
+                "model": model,
+                "change_summary": summary,
+            })
         except Exception as e:
             self._json({"ok": False, "error": _safe_err(e)})
 
@@ -6120,6 +6502,11 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             # Fetch and cache
             result = _fetch_and_cache_page_text(url)
             self._json({"text": result["text"], "url": url, "status": result["status"]})
+            return
+
+        if path == "/api/article-annotations":
+            pid = params.get("project_id", [None])[0]
+            self._get_article_annotations(pid)
             return
 
         if path == "/api/article-detail":
