@@ -1481,28 +1481,42 @@ button { font-family: inherit; }
   // CSRF token 存储（由 checkAuth 从 /api/me 获取，POST 请求自动携带）
   window._csrfToken = '';
 
-  // 拦截 fetch：401 → 显示登录浮层（仅 same-origin）；POST → 自动带 X-CSRF-Token
+  // 拦截 fetch：401 → 显示登录浮层（仅 same-origin）；POST → 自动带 X-CSRF-Token（403 CSRF 自动刷新重放一次）
   var _origFetch = window.fetch.bind(window);
   window.fetch = function(input, init){
     var url = (typeof input === 'string') ? input : (input && input.url) || '';
     var isLocal = !url || url.startsWith('/') || url.startsWith(location.origin);
+    var method = (init && init.method) ? init.method.toUpperCase() : 'GET';
     // 对 same-origin 的 POST 请求自动注入 CSRF token
-    if(isLocal && window._csrfToken){
-      var method = (init && init.method) ? init.method.toUpperCase() : 'GET';
-      if(method === 'POST'){
-        init = init || {};
-        var headers = new Headers(init.headers || {});
-        if(!headers.has('X-CSRF-Token')){
-          headers.set('X-CSRF-Token', window._csrfToken);
-        }
-        init = Object.assign({}, init, {headers: headers});
+    if(isLocal && window._csrfToken && method === 'POST'){
+      init = init || {};
+      var headers = new Headers(init.headers || {});
+      if(!headers.has('X-CSRF-Token')){
+        headers.set('X-CSRF-Token', window._csrfToken);
       }
+      init = Object.assign({}, init, {headers: headers});
     }
     var p = _origFetch(input, init);
     if(!isLocal) return p;
     return p.then(function(res){
       if(res && res.status === 401 && !url.includes('/api/login')){
         showLogin('登录已过期，请重新登录');
+        return res;
+      }
+      if(res && res.status === 403 && method === 'POST' && !url.includes('/api/login') && !(init && init._csrfRetried)){
+        return _origFetch('/api/me', {credentials: 'same-origin'})
+          .then(function(mr){ return mr.ok ? mr.json() : null; })
+          .then(function(md){
+            if(md && md.csrf_token){
+              window._csrfToken = md.csrf_token;
+              var retryHeaders = new Headers((init && init.headers) || {});
+              retryHeaders.set('X-CSRF-Token', window._csrfToken);
+              var retryInit = Object.assign({}, init || {}, {headers: retryHeaders, _csrfRetried: true});
+              return _origFetch(input, retryInit);
+            }
+            return res;
+          })
+          .catch(function(){ return res; });
       }
       return res;
     });
@@ -9651,7 +9665,7 @@ async function expandHoveredBlockInPlace(e) {
         is_list_item: isLi
       })
     });
-    var d = await resp.json();
+    var d = await _parseApiJson(resp);
     if (!d.ok || !d.expanded) throw new Error(d.error || '展开失败');
 
     if (spinner && spinner.parentNode) spinner.parentNode.removeChild(spinner);
@@ -9741,12 +9755,21 @@ async function expandHoveredBlockInPlace(e) {
 // ================================================================
 window._articleAnnotations = [];
 
+async function _parseApiJson(resp) {
+  var txt = await resp.text();
+  try {
+    return JSON.parse(txt);
+  } catch (_e) {
+    throw new Error('接口返回异常 (HTTP ' + resp.status + ')，请刷新页面后重试');
+  }
+}
+
 async function loadArticleAnnotations(pid) {
   window._articleAnnotations = [];
   if (!pid) { _updateAnnotationsBatchBar(); return; }
   try {
     var resp = await fetch('/api/article-annotations?project_id=' + encodeURIComponent(pid), { cache: 'no-store' });
-    var d = await resp.json();
+    var d = await _parseApiJson(resp);
     if (d && d.ok && Array.isArray(d.annotations)) {
       window._articleAnnotations = d.annotations;
     }
@@ -9912,7 +9935,7 @@ function _openAnnotationEditor(blk, existingAnn) {
           note: noteVal
         })
       });
-      var d = await resp.json();
+      var d = await _parseApiJson(resp);
       if (!d.ok) throw new Error(d.error || '保存失败');
       window._articleAnnotations = d.annotations || [];
       if (box.parentNode) box.parentNode.removeChild(box);
@@ -9952,7 +9975,7 @@ async function deleteArticleAnnotation(annId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'delete', id: annId, project_id: window._currentEditPid || 0 })
     });
-    var d = await resp.json();
+    var d = await _parseApiJson(resp);
     if (d && d.ok) {
       window._articleAnnotations = d.annotations || [];
       renderInlineAnnotations();
@@ -9973,7 +9996,7 @@ async function clearAllArticleAnnotations() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'clear_open', project_id: window._currentEditPid || 0 })
     });
-    var d = await resp.json();
+    var d = await _parseApiJson(resp);
     if (d && d.ok) {
       window._articleAnnotations = [];
       renderInlineAnnotations();
@@ -10006,7 +10029,7 @@ async function runBatchApplyAnnotations() {
         model: 'claude-sonnet-5'
       })
     });
-    var d = await resp.json();
+    var d = await _parseApiJson(resp);
     if (!d.ok || !d.content) throw new Error(d.error || '批注改稿失败');
     window._currentRawMd = d.content;
     window._articleAnnotations = [];
@@ -10190,7 +10213,7 @@ function openSideAskForHoveredBlock(e) {
           is_list_item: isLi
         })
       });
-      var d = await resp.json();
+      var d = await _parseApiJson(resp);
       if (!d.ok) throw new Error(d.error || '问答失败');
 
       if (waitBubble && waitBubble.parentNode) waitBubble.parentNode.removeChild(waitBubble);

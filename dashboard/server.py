@@ -484,11 +484,78 @@ _SESSION_COOKIE = "ai_radar_session"
 _SESSION_LIFETIME = int(os.environ.get("DASHBOARD_SESSION_DAYS", "7")) * 86400
 _sessions = {}  # token -> {"user": str, "expires_at": float}
 _sessions_lock = _sec_thr.Lock()
+_sessions_loaded = False
+
+# ---- 6b. CSRF token（绑定到 session，防跨站请求伪造） ----
+_csrf_store = {}  # session_token -> csrf_token
+_csrf_lock = _sec_thr.Lock()
+
+
+def _session_persist_path():
+    wf = globals().get("WORKFLOW_DB")
+    if wf:
+        d = os.path.dirname(os.path.abspath(wf))
+        if os.path.isdir(d):
+            return os.path.join(d, ".dashboard_sessions.json")
+    if os.path.isdir("/data/content-data"):
+        return "/data/content-data/.dashboard_sessions.json"
+    return None
+
+
+def _sessions_load_once():
+    global _sessions_loaded
+    if _sessions_loaded:
+        return
+    _sessions_loaded = True
+    path = _session_persist_path()
+    if not path or not os.path.exists(path):
+        return
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f) or {}
+        now = time.time()
+        loaded_sess = raw.get("sessions") or {}
+        loaded_csrf = raw.get("csrf") or {}
+        for tok, meta in loaded_sess.items():
+            if isinstance(meta, dict) and float(meta.get("expires_at") or 0) > now:
+                _sessions[tok] = {"user": str(meta.get("user") or ""), "expires_at": float(meta["expires_at"])}
+                if tok in loaded_csrf and isinstance(loaded_csrf[tok], str):
+                    _csrf_store[tok] = loaded_csrf[tok]
+    except Exception:
+        pass
+
+
+def _sessions_save_locked():
+    """Persist active sessions + CSRF tokens atomically with 0600 permissions (caller holds locks or snapshots)."""
+    path = _session_persist_path()
+    if not path:
+        return
+    try:
+        now = time.time()
+        payload = {
+            "sessions": {t: m for t, m in _sessions.items() if float(m.get("expires_at") or 0) > now},
+            "csrf": {t: c for t, c in _csrf_store.items() if t in _sessions},
+        }
+        tmp = path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False)
+        except Exception:
+            try:
+                os.close(fd)
+            except Exception:
+                pass
+            raise
+        os.replace(tmp, path)
+    except Exception:
+        pass
 
 
 def _session_create(user: str) -> str:
     token = _sec_secrets.token_urlsafe(32)
     with _sessions_lock:
+        _sessions_load_once()
         _sessions[token] = {"user": user, "expires_at": time.time() + _SESSION_LIFETIME}
         # GC 过期 / 超量
         if len(_sessions) > 200:
@@ -496,6 +563,8 @@ def _session_create(user: str) -> str:
             for t in list(_sessions.keys()):
                 if _sessions[t]["expires_at"] < now:
                     _sessions.pop(t, None)
+        with _csrf_lock:
+            _sessions_save_locked()
     return token
 
 
@@ -504,35 +573,44 @@ def _session_valid(token: str):
     if not token:
         return None
     with _sessions_lock:
+        _sessions_load_once()
         s = _sessions.get(token)
         if not s:
             return None
         if s["expires_at"] < time.time():
             _sessions.pop(token, None)
+            with _csrf_lock:
+                _csrf_store.pop(token, None)
+                _sessions_save_locked()
             return None
         return s.get("user")
 
 
 def _session_revoke(token: str):
     with _sessions_lock:
+        _sessions_load_once()
         _sessions.pop(token, None)
-
-
-# ---- 6b. CSRF token（绑定到 session，防跨站请求伪造） ----
-_csrf_store = {}  # session_token -> csrf_token
-_csrf_lock = _sec_thr.Lock()
+        with _csrf_lock:
+            _csrf_store.pop(token, None)
+            _sessions_save_locked()
 
 
 def _csrf_generate(session_token: str) -> str:
-    """为指定 session 生成并存储 CSRF token，返回 csrf token。"""
-    csrf_token = _sec_secrets.token_hex(32)
-    with _csrf_lock:
-        _csrf_store[session_token] = csrf_token
-        # 顺带 GC：清理已失效 session 对应的 csrf token
-        valid_sessions = set(_sessions.keys())
-        for t in list(_csrf_store.keys()):
-            if t not in valid_sessions:
-                _csrf_store.pop(t, None)
+    """为指定 session 生成并存储 CSRF token，返回 csrf token（若已有有效 token 则复用避免多标签页互踢）。"""
+    with _sessions_lock:
+        _sessions_load_once()
+        with _csrf_lock:
+            existing = _csrf_store.get(session_token)
+            if existing:
+                return existing
+            csrf_token = _sec_secrets.token_hex(32)
+            _csrf_store[session_token] = csrf_token
+            # 顺带 GC：清理已失效 session 对应的 csrf token
+            valid_sessions = set(_sessions.keys())
+            for t in list(_csrf_store.keys()):
+                if t not in valid_sessions:
+                    _csrf_store.pop(t, None)
+            _sessions_save_locked()
     return csrf_token
 
 
@@ -540,8 +618,10 @@ def _csrf_validate(session_token: str, csrf_token: str) -> bool:
     """验证 csrf_token 是否与 session_token 匹配。"""
     if not session_token or not csrf_token:
         return False
-    with _csrf_lock:
-        expected = _csrf_store.get(session_token)
+    with _sessions_lock:
+        _sessions_load_once()
+        with _csrf_lock:
+            expected = _csrf_store.get(session_token)
     if not expected:
         return False
     try:
@@ -3185,7 +3265,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         elif path == "/api/logout":
             self._handle_logout(body)
         else:
-            self.send_error(404)
+            if path.startswith("/api/"):
+                self._send_error_json(404, f"API endpoint not found: {path}")
+            else:
+                self.send_error(404)
 
     def _dictation_transcribe(self, body):
         """Transcribe uploaded or recorded audio (supports 512KB chunked upload or single data_url)."""
@@ -6801,7 +6884,7 @@ def _get_app_build_info():
         except Exception:
             meta = {}
 
-    ver = str(meta.get("version") or "v2.8")
+    ver = str(meta.get("version") or "v2.9")
     commit = str(meta.get("commit") or build_hash[:7])
     dep_str = str(meta.get("deployed_at") or deployed_at)
     note = str(meta.get("note") or "")
