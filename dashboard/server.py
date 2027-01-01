@@ -3213,6 +3213,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._generate_cover(body)
         elif path == "/api/upload-cover":
             self._upload_cover(body)
+        elif path == "/api/upload-inline-image":
+            self._upload_inline_image(body)
         elif path == "/api/set-cover":
             self._set_cover(body)
         elif path == "/api/archive-stale":
@@ -5532,6 +5534,66 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         _audit(self._audit_actor(), "cover.upload", target=str(project_id or fname)[:120], detail=f"file={fname} bytes={len(raw_bytes)}")
         self._json({"ok": True, "filename": fname, "url": f"/api/article-image?file={fname}", "size_bytes": len(raw_bytes)})
 
+    def _upload_inline_image(self, body):
+        """Upload a local inline article image (base64 data_url) for cursor insertion, normalizing WEBP to PNG/JPG for WeChat CDN compatibility."""
+        import base64 as _b64
+        import io as _io
+
+        project_id = body.get("project_id")
+        data_url = (body.get("data_url") or "").strip()
+        if not data_url:
+            self._json({"error": "data_url is required"})
+            return
+
+        m = re.match(r"^data:image/(png|jpeg|jpg|webp|gif);base64,(.+)$", data_url, flags=re.I | re.S)
+        if not m:
+            self._json({"error": "仅支持 PNG / JPG / WEBP / GIF 图片格式"})
+            return
+        ext = m.group(1).lower()
+        if ext == "jpeg":
+            ext = "jpg"
+        try:
+            raw_bytes = _b64.b64decode(m.group(2), validate=True)
+        except Exception:
+            self._json({"error": "图片 base64 解码失败"})
+            return
+        if len(raw_bytes) < 256 or len(raw_bytes) > 8 * 1024 * 1024:
+            self._json({"error": "图片大小需在 256B 到 8MB 之间"})
+            return
+
+        # WeChat media/uploadimg rejects .webp; convert to PNG (alpha) or JPEG (opaque)
+        if ext == "webp":
+            try:
+                from PIL import Image as _PilImage
+                with _PilImage.open(_io.BytesIO(raw_bytes)) as _im:
+                    out_buf = _io.BytesIO()
+                    if _im.mode in ("RGBA", "LA") or (_im.mode == "P" and "transparency" in _im.info):
+                        _im.convert("RGBA").save(out_buf, format="PNG", optimize=True)
+                        ext = "png"
+                    else:
+                        _im.convert("RGB").save(out_buf, format="JPEG", quality=92, optimize=True)
+                        ext = "jpg"
+                    raw_bytes = out_buf.getvalue()
+            except Exception as _ce:
+                self._json({"error": f"WEBP 转码失败，请改传 PNG/JPG: {_ce}"})
+                return
+
+        os.makedirs(_IMAGE_STORE, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        pid_tag = ""
+        try:
+            if project_id:
+                pid_tag = f"p{int(project_id)}_"
+        except Exception:
+            pid_tag = ""
+        fname = f"inline_{pid_tag}{ts}_{uuid.uuid4().hex[:6]}.{ext}"
+        dest = os.path.join(_IMAGE_STORE, fname)
+        with open(dest, "wb") as f:
+            f.write(raw_bytes)
+
+        _audit(self._audit_actor(), "inline_image.upload", target=str(project_id or fname)[:120], detail=f"file={fname} bytes={len(raw_bytes)}")
+        self._json({"ok": True, "filename": fname, "url": f"/api/article-image?file={fname}", "size_bytes": len(raw_bytes)})
+
     def _set_cover(self, body):
         """Bind an existing image in _IMAGE_STORE (or clear when empty) as project cover."""
         project_id = body.get("project_id")
@@ -6970,7 +7032,7 @@ def _get_app_build_info():
         except Exception:
             meta = {}
 
-    ver = str(meta.get("version") or "v2.11")
+    ver = str(meta.get("version") or "v2.12")
     commit = str(meta.get("commit") or build_hash[:7])
     dep_str = str(meta.get("deployed_at") or deployed_at)
     note = str(meta.get("note") or "")

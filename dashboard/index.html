@@ -1116,8 +1116,15 @@ button { font-family: inherit; }
 .md-rendered a { color:#3b82f6; text-decoration:underline; }
 .md-rendered a.md-cite-link { display:inline-block; font-size:0.74em; line-height:1.2; font-weight:700; color:#1d4ed8; background:#eff6ff; border:1px solid #bfdbfe; border-radius:4px; padding:0 4px; margin:0 1px; vertical-align:super; text-decoration:none; font-variant-numeric:tabular-nums; cursor:pointer; }
 .md-rendered a.md-cite-link:hover { background:#dbeafe; color:#1e3a8a; border-color:#93c5fd; }
-.md-rendered img, .md-rendered .md-article-img { max-width:100%; border-radius:8px; margin:0.8em 0; box-shadow:0 2px 8px rgba(0,0,0,0.1); }
-.md-rendered .md-img-wrap { text-align:center; margin:1.2em 0; }
+.md-rendered img, .md-rendered .md-article-img { max-width:100%; border-radius:8px; margin:0.4em 0; box-shadow:0 2px 8px rgba(0,0,0,0.1); display:inline-block; }
+.md-rendered .md-img-wrap { position:relative; text-align:center; margin:1.2em 0; padding:4px; border-radius:10px; transition:background .15s, box-shadow .15s; }
+.md-rendered[contenteditable="true"] .md-img-wrap:hover { background:#f8fafc; box-shadow:0 0 0 1.5px #bfdbfe; }
+.md-rendered .md-img-caption { font-size:12.5px; color:#64748b; line-height:1.5; margin-top:4px; text-align:center; }
+.md-rendered .md-img-tools { display:none; position:absolute; top:12px; right:12px; gap:6px; align-items:center; background:rgba(15,23,42,0.86); padding:4px 8px; border-radius:999px; backdrop-filter:blur(6px); z-index:8; box-shadow:0 4px 12px rgba(15,23,42,0.28); }
+.md-rendered[contenteditable="true"] .md-img-wrap:hover .md-img-tools { display:inline-flex; }
+.md-rendered .md-img-tools button { border:none; background:rgba(255,255,255,0.12); color:#f8fafc; font-size:11.5px; font-weight:600; padding:3px 8px; border-radius:999px; cursor:pointer; white-space:nowrap; }
+.md-rendered .md-img-tools button:hover { background:rgba(255,255,255,0.25); }
+.md-rendered .md-img-tools button.md-img-del:hover { background:rgba(239,68,68,0.85); color:#fff; }
 .md-rendered .md-image-placeholder { background:#f0f4ff; border:1px dashed #93c5fd; border-radius:8px; padding:12px 16px; margin:0.8em 0; color:#3b82f6; font-size:0.85em; text-align:center; }
 @media(max-width:768px) {
   .md-rendered h1 { font-size:1.3em; }
@@ -5075,6 +5082,8 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button id="btn-dock-ul" type="button" onmousedown="event.preventDefault();toggleListBlock(\'UL\')" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="将光标所在行或选中的多段转为圆点列表（再点取消）">• 列表</button>' +
         '<button id="btn-dock-ol" type="button" onmousedown="event.preventDefault();toggleListBlock(\'OL\')" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="将光标所在行或选中的多段转为编号列表（再点取消）">1. 编号</button>' +
         '<button type="button" onmousedown="event.preventDefault();document.execCommand(\'bold\');scheduleArticleAutosave()" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.1);color:#fff;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap" title="选中文字加粗 (⌘B)">B 加粗</button>' +
+        '<button id="btn-dock-img" type="button" onmousedown="event.preventDefault();triggerInlineImagePicker()" style="border:1px solid rgba(167,243,208,0.48);background:rgba(16,185,129,0.18);color:#a7f3d0;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="在当前光标位置插入图片（也支持直接 ⌘V 粘贴截图或拖拽图片到正文）">🖼️ 插图</button>' +
+        '<input id="inline-editor-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple style="display:none" onchange="handleInlineImageFileSelect(this)">' +
         '<button id="btn-format-painter" type="button" onmousedown="event.preventDefault();activateFormatPainter(false)" ondblclick="event.preventDefault();activateFormatPainter(true)" style="border:1px solid rgba(253,230,138,0.45);background:rgba(251,191,36,0.14);color:#fde68a;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="真正格式刷：先点源标题/段落，点一下格式刷（双击连续刷），再点目标段落即可刷成相同标题或加粗格式">🖌️ 格式刷</button>' +
         '<button type="button" onmousedown="event.preventDefault();cleanBlockOrSelectionFormat()" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#cbd5e1;border-radius:6px;padding:3px 6px;font-size:11.5px;cursor:pointer" title="清除粘贴带入的杂乱字号/背景样式">🧹</button>' +
         '<button type="button" onclick="stepTypoSize(-1)" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11px;cursor:pointer" title="调小字号">A-</button>' +
@@ -5102,7 +5111,7 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button type="button" class="btn" style="font-size:12px" onclick="runInlineModalPolish()">🔄 换一版</button>' +
         '<button type="button" class="btn btn-primary" style="background:#059669;border-color:#059669;font-size:12px" onclick="applyInlineModalPolish()">💾 替换此段并保存</button></div></div>' +
         '</div></div>';
-      stageHtml += '<div id="article-editor" class="md-rendered" onpaste="handleArticlePlainPaste(event)" oninput="scheduleArticleAutosave()" onmouseup="handleEditorFormatPainterMouseUp(event)" oncompositionstart="window._imeComposing=true" oncompositionend="window._imeComposing=false;scheduleArticleAutosave()" onmousemove="handleArticleBlockHover(event)" ondblclick="handleArticleDblClickEdit(event)" onkeydown="handleArticleEditorKeydown(event)" style="margin:0 auto;padding:34px 42px 48px;overflow-wrap:break-word;word-break:break-word;outline:none;min-height:420px">';
+      stageHtml += '<div id="article-editor" class="md-rendered" onpaste="handleArticlePlainPaste(event)" oninput="scheduleArticleAutosave()" onmouseup="rememberArticleEditorRange();handleEditorFormatPainterMouseUp(event)" onkeyup="rememberArticleEditorRange()" onclick="rememberArticleEditorRange()" ondragover="handleArticleEditorDragOver(event)" ondrop="handleArticleEditorDrop(event)" oncompositionstart="window._imeComposing=true" oncompositionend="window._imeComposing=false;scheduleArticleAutosave()" onmousemove="handleArticleBlockHover(event)" ondblclick="handleArticleDblClickEdit(event)" onkeydown="handleArticleEditorKeydown(event)" style="margin:0 auto;padding:34px 42px 48px;overflow-wrap:break-word;word-break:break-word;outline:none;min-height:420px">';
       stageHtml += renderMarkdown(_articleContent);
       stageHtml += '</div></div></div>';
       var _initEditSec = Number(proj.edit_seconds || 0) || 0;
@@ -6095,7 +6104,10 @@ function renderMarkdown(md) {
 
     // normal paragraph (images as block, not wrapped in <p>)
     flushList();
-    if (/^!\[/.test(trimmed)) {
+    if (/^!\[([^\]]*)\]\(([^)]+)\)$/.test(trimmed)) {
+      var im = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+      out.push(_buildImgWrapHtmlFromEscaped(im[2], im[1]));
+    } else if (/^!\[/.test(trimmed)) {
       // markdown image line — center it
       out.push('<div class="md-img-wrap">' + inlineFormat(trimmed) + '</div>');
     } else if (/^\[IMAGE:/.test(trimmed)) {
@@ -9096,9 +9108,9 @@ function _inlineDomToMd(node) {
   var tag = node.tagName.toUpperCase();
   if (tag === 'BR') return '\n';
   if (tag === 'IMG') {
-    var alt = node.getAttribute('alt') || '';
-    var src = node.getAttribute('src') || '';
-    return '![' + alt + '](' + src + ')';
+    var alt = (node.getAttribute('alt') || '').replace(/[\r\n]+/g, ' ').trim();
+    var src = (node.getAttribute('src') || '').trim();
+    return src ? ('\n\n![' + alt + '](' + src + ')\n\n') : '';
   }
   if (node.classList && node.classList.contains('md-image-placeholder')) {
     var ph = (node.textContent || '').replace(/^🖼\s*/, '').trim();
@@ -9178,9 +9190,17 @@ function domToMarkdown(rootEl) {
         }
       }
       if (tRows.length) blocks.push(tRows.join('\n'));
+    } else if (tag === 'IMG') {
+      var rAlt = (node.getAttribute('alt') || '').replace(/[\r\n]+/g, ' ').trim();
+      var rSrc = (node.getAttribute('src') || '').trim();
+      if (rSrc) blocks.push('![' + rAlt + '](' + rSrc + ')');
     } else if (node.classList && node.classList.contains('md-img-wrap')) {
       var img = node.querySelector('img');
-      if (img) blocks.push('![' + (img.getAttribute('alt') || '') + '](' + (img.getAttribute('src') || '') + ')');
+      if (img) {
+        var wAlt = (img.getAttribute('alt') || '').replace(/[\r\n]+/g, ' ').trim();
+        var wSrc = (img.getAttribute('src') || '').trim();
+        if (wSrc) blocks.push('![' + wAlt + '](' + wSrc + ')');
+      }
     } else if (node.classList && node.classList.contains('md-image-placeholder')) {
       var ph2 = (node.textContent || '').replace(/^🖼\s*/, '').trim();
       blocks.push('[IMAGE: ' + ph2 + ']');
@@ -9190,7 +9210,7 @@ function domToMarkdown(rootEl) {
       if (ptxt) blocks.push(ptxt);
     }
   });
-  return blocks.join('\n\n').trim();
+  return blocks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 function _sanitizePastedHtml(rawHtml) {
@@ -9201,7 +9221,7 @@ function _sanitizePastedHtml(rawHtml) {
   });
   var allowedTags = {
     UL:1, OL:1, LI:1, P:1, DIV:1, H1:1, H2:1, H3:1, H4:1, BLOCKQUOTE:1,
-    STRONG:1, B:1, EM:1, I:1, CODE:1, A:1, SUP:1, BR:1, TABLE:1, THEAD:1, TBODY:1, TR:1, TH:1, TD:1
+    STRONG:1, B:1, EM:1, I:1, CODE:1, A:1, SUP:1, BR:1, IMG:1, TABLE:1, THEAD:1, TBODY:1, TR:1, TH:1, TD:1
   };
   function cleanNode(node) {
     if (node.nodeType === 8) { // comment
@@ -9220,20 +9240,32 @@ function _sanitizePastedHtml(rawHtml) {
     var keepHref = tag === 'A' ? node.getAttribute('href') : null;
     var keepTarget = tag === 'A' ? node.getAttribute('target') : null;
     var keepTitle = tag === 'A' ? node.getAttribute('title') : null;
-    var keepClass = (node.className && /cite-badge|cite-link/.test(String(node.className))) ? String(node.className) : '';
+    var keepSrc = tag === 'IMG' ? node.getAttribute('src') : null;
+    var keepAlt = tag === 'IMG' ? (node.getAttribute('alt') || '') : null;
+    var keepClass = (node.className && /cite-badge|cite-link|md-img-wrap|md-article-img/.test(String(node.className))) ? String(node.className) : '';
     var keepCiteUrl = node.getAttribute('data-cite-url');
     var keepCiteNum = node.getAttribute('data-cite-num');
     Array.prototype.slice.call(node.attributes).forEach(function(a) { node.removeAttribute(a.name); });
+    if (tag === 'IMG') {
+      if (keepSrc && (/^\/api\/article-image\b/i.test(keepSrc) || /^https?:\/\//i.test(keepSrc))) {
+        node.setAttribute('src', keepSrc);
+        node.setAttribute('alt', keepAlt || '');
+        node.className = 'md-article-img';
+      } else {
+        if (node.parentNode) node.parentNode.removeChild(node);
+        return;
+      }
+    }
     if (keepHref && /^https?:\/\//i.test(keepHref)) {
       node.setAttribute('href', keepHref);
       if (keepTarget) node.setAttribute('target', keepTarget);
       if (keepTitle) node.setAttribute('title', keepTitle);
     }
-    if (keepClass) node.className = keepClass;
+    if (keepClass && tag !== 'IMG') node.className = keepClass;
     if (keepCiteUrl) node.setAttribute('data-cite-url', keepCiteUrl);
     if (keepCiteNum) node.setAttribute('data-cite-num', keepCiteNum);
     // Drop empty <li>
-    if (tag === 'LI' && !(node.textContent || '').trim()) {
+    if (tag === 'LI' && !(node.textContent || '').trim() && !node.querySelector('img')) {
       if (node.parentNode) node.parentNode.removeChild(node);
     }
   }
@@ -9258,13 +9290,427 @@ function _sanitizePastedHtml(rawHtml) {
   return box;
 }
 
+// ── 🖼️ 光标处插入图片（按钮选图 / ⌘V 粘贴截图 / 拖拽插图 + 图注/删图 + 自动压缩转码直通微信 CDN）──
+window._savedEditorRange = null;
+
+function _buildImgWrapHtmlFromEscaped(escapedSrc, escapedAlt) {
+  var showCap = !!(escapedAlt && escapedAlt.trim() && !/^image/i.test(escapedAlt.trim()));
+  return (
+    '<div class="md-img-wrap" contenteditable="false">' +
+      '<img src="' + escapedSrc + '" alt="' + (escapedAlt || '') + '" class="md-article-img"/>' +
+      '<div class="md-img-tools" data-ui-ignore="1">' +
+        '<button type="button" onmousedown="event.stopPropagation();event.preventDefault()" onclick="editInlineImageCaption(this)" title="修改图片下方说明文字（推微信草稿自动居中显示）">✏️ 图注</button>' +
+        '<button type="button" class="md-img-del" onmousedown="event.stopPropagation();event.preventDefault()" onclick="removeInlineImageBlock(this)" title="删除这张图片">🗑 删图</button>' +
+      '</div>' +
+      (showCap ? '<div class="md-img-caption" data-ui-ignore="1">' + escapedAlt + '</div>' : '') +
+    '</div>'
+  );
+}
+
+function _buildEditableImgWrapNode(rawSrc, rawAlt) {
+  var tmp = document.createElement('div');
+  tmp.innerHTML = _buildImgWrapHtmlFromEscaped(escapeHtml(rawSrc || ''), escapeHtml(rawAlt || ''));
+  return tmp.firstElementChild;
+}
+
+function rememberArticleEditorRange() {
+  var preview = document.getElementById('article-editor');
+  if (!preview || !window._visualEditMode) return;
+  var sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return;
+  var r = sel.getRangeAt(0);
+  if (preview.contains(r.startContainer)) {
+    try { window._savedEditorRange = r.cloneRange(); } catch (_e) {}
+  }
+}
+
+function triggerInlineImagePicker() {
+  var preview = document.getElementById('article-editor');
+  if (!preview) return;
+  if (!window._visualEditMode) {
+    toggleVisualDirectEdit(null, null, null);
+  }
+  rememberArticleEditorRange();
+  var inp = document.getElementById('inline-editor-image-input');
+  if (inp) {
+    inp.value = '';
+    inp.click();
+  }
+}
+
+function handleInlineImageFileSelect(inputEl) {
+  var files = inputEl && inputEl.files ? Array.prototype.slice.call(inputEl.files) : [];
+  if (inputEl) inputEl.value = '';
+  if (!files.length) return;
+  uploadAndInsertInlineImages(files);
+}
+
+function handleArticleEditorDragOver(e) {
+  if (!e || !e.dataTransfer) return;
+  var types = e.dataTransfer.types || [];
+  var hasFiles = false;
+  for (var i = 0; i < types.length; i++) {
+    if (types[i] === 'Files') { hasFiles = true; break; }
+  }
+  if (hasFiles) {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }
+}
+
+function handleArticleEditorDrop(e) {
+  if (!e || !e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+  var imgFiles = Array.prototype.filter.call(e.dataTransfer.files, function(f) {
+    return f && f.type && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(f.type);
+  });
+  if (!imgFiles.length) return;
+  e.preventDefault();
+  e.stopPropagation();
+  var preview = document.getElementById('article-editor');
+  if (!window._visualEditMode) {
+    toggleVisualDirectEdit(null, null, null);
+  }
+  // Place saved caret range at exact drop coordinates
+  try {
+    var dropRange = null;
+    if (document.caretRangeFromPoint) {
+      dropRange = document.caretRangeFromPoint(e.clientX, e.clientY);
+    } else if (document.caretPositionFromPoint) {
+      var pos = document.caretPositionFromPoint(e.clientX, e.clientY);
+      if (pos && pos.offsetNode) {
+        dropRange = document.createRange();
+        dropRange.setStart(pos.offsetNode, pos.offset);
+        dropRange.collapse(true);
+      }
+    }
+    if (dropRange && preview && preview.contains(dropRange.startContainer)) {
+      window._savedEditorRange = dropRange.cloneRange();
+    }
+  } catch (_de) {}
+  uploadAndInsertInlineImages(imgFiles);
+}
+
+function _prepareInlineImageDataUrl(file) {
+  return new Promise(function(resolve, reject) {
+    var reader = new FileReader();
+    reader.onerror = function() { reject(new Error('读取本地图片失败')); };
+    reader.onload = function() {
+      var origUrl = reader.result;
+      var isWebp = /image\/webp/i.test(file.type || '');
+      var isGif = /image\/gif/i.test(file.type || '');
+      var isPng = /image\/png/i.test(file.type || '');
+      // Keep small non-webp images untouched; convert webp or oversized/wide images via canvas for WeChat CDN safety
+      if (isGif || (!isWebp && file.size <= 1.6 * 1024 * 1024)) {
+        resolve(origUrl);
+        return;
+      }
+      var img = new Image();
+      img.onload = function() {
+        try {
+          var maxW = 1600;
+          var scale = img.width > maxW ? (maxW / img.width) : 1;
+          var cv = document.createElement('canvas');
+          cv.width = Math.max(1, Math.round(img.width * scale));
+          cv.height = Math.max(1, Math.round(img.height * scale));
+          var ctx = cv.getContext('2d');
+          if (isPng) {
+            ctx.drawImage(img, 0, 0, cv.width, cv.height);
+            var pngUrl = cv.toDataURL('image/png');
+            if (pngUrl.length <= 2.3 * 1024 * 1024) {
+              resolve(pngUrl);
+              return;
+            }
+          }
+          // White background + high-quality JPEG for webp or large screenshots
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, cv.width, cv.height);
+          ctx.drawImage(img, 0, 0, cv.width, cv.height);
+          resolve(cv.toDataURL('image/jpeg', 0.92));
+        } catch (_ce) {
+          resolve(origUrl);
+        }
+      };
+      img.onerror = function() { resolve(origUrl); };
+      img.src = origUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadAndInsertInlineImages(files) {
+  if (!files || !files.length) return;
+  var btn = document.getElementById('btn-dock-img');
+  var origLabel = btn ? btn.textContent : '🖼️ 插图';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ 上传中...'; }
+  __toast('⏳ 正在上传并插入 ' + files.length + ' 张图片...', 'info');
+  var pid = window._editTimerPid || window._currentArticleProjectId || null;
+  var okCount = 0;
+  try {
+    for (var i = 0; i < files.length; i++) {
+      var f = files[i];
+      if (!f) continue;
+      if (f.size > 15 * 1024 * 1024) {
+        __toast('图片 ' + (f.name || '') + ' 超过 15MB，已跳过', 'error');
+        continue;
+      }
+      var dataUrl = await _prepareInlineImageDataUrl(f);
+      var resp = await fetch('/api/upload-inline-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project_id: pid, data_url: dataUrl })
+      });
+      var d = (typeof _parseApiJson === 'function') ? await _parseApiJson(resp) : await resp.json();
+      if (!resp.ok || !d || !d.ok || !d.url) {
+        throw new Error((d && d.error) || ('HTTP ' + resp.status));
+      }
+      insertImageAtSavedCursor(d.url, '');
+      okCount++;
+    }
+    if (okCount > 0) {
+      __toast('✅ 已在光标处插入 ' + okCount + ' 张图片并自动保存（悬停图片可加图注或删除）', 'success');
+    }
+  } catch (err) {
+    __toast('❌ 插图失败：' + (err.message || err), 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = origLabel; }
+  }
+}
+
+function insertImageAtSavedCursor(imgUrl, altText) {
+  var preview = document.getElementById('article-editor');
+  if (!preview || !imgUrl) return null;
+  var imgWrap = _buildEditableImgWrapNode(imgUrl, altText || '');
+  if (!imgWrap) return null;
+
+  // Restore saved Range (or live selection inside #article-editor)
+  var r = null;
+  if (window._savedEditorRange && preview.contains(window._savedEditorRange.startContainer)) {
+    r = window._savedEditorRange.cloneRange();
+  } else {
+    var sel = window.getSelection();
+    if (sel && sel.rangeCount && preview.contains(sel.getRangeAt(0).startContainer)) {
+      r = sel.getRangeAt(0).cloneRange();
+    }
+  }
+
+  var focusTarget = null;
+
+  if (!r) {
+    preview.appendChild(imgWrap);
+    focusTarget = document.createElement('p');
+    focusTarget.innerHTML = '<br>';
+    preview.appendChild(focusTarget);
+  } else {
+    if (!r.collapsed) {
+      try { r.deleteContents(); } catch (_dc) {}
+    }
+    var anchorNode = r.startContainer;
+    var anchorEl = anchorNode.nodeType === 3 ? anchorNode.parentElement : anchorNode;
+
+    // 1. Direct child offset on #article-editor itself
+    if (anchorEl === preview) {
+      var refChild = preview.childNodes[r.startOffset] || null;
+      preview.insertBefore(imgWrap, refChild);
+      if (!imgWrap.nextElementSibling) {
+        focusTarget = document.createElement('p');
+        focusTarget.innerHTML = '<br>';
+        preview.appendChild(focusTarget);
+      } else {
+        focusTarget = imgWrap.nextElementSibling;
+      }
+    } else {
+      // Find top-level direct child of #article-editor and check if inside <li>
+      var liEl = anchorEl ? anchorEl.closest('li') : null;
+      if (liEl && !preview.contains(liEl)) liEl = null;
+
+      if (liEl && liEl.parentNode && (liEl.parentNode.tagName === 'UL' || liEl.parentNode.tagName === 'OL') && liEl.parentNode.parentNode === preview) {
+        var listEl = liEl.parentNode;
+        var beforeLi = document.createRange();
+        beforeLi.selectNodeContents(liEl);
+        beforeLi.setEnd(r.startContainer, r.startOffset);
+        var atStartOfFirstLi = (!liEl.previousElementSibling && !(beforeLi.toString() || '').trim());
+        if (atStartOfFirstLi) {
+          preview.insertBefore(imgWrap, listEl);
+          focusTarget = liEl;
+        } else {
+          // Split trailing <li> items into a new sibling list so image lands right after current <li>
+          var tailItems = [];
+          var sib = liEl.nextElementSibling;
+          while (sib) {
+            var nxt = sib.nextElementSibling;
+            tailItems.push(sib);
+            sib = nxt;
+          }
+          preview.insertBefore(imgWrap, listEl.nextSibling);
+          if (tailItems.length) {
+            var tailList = document.createElement(listEl.tagName.toLowerCase());
+            tailItems.forEach(function(item) { tailList.appendChild(item); });
+            preview.insertBefore(tailList, imgWrap.nextSibling);
+            focusTarget = tailItems[0];
+          } else {
+            focusTarget = document.createElement('p');
+            focusTarget.innerHTML = '<br>';
+            preview.insertBefore(focusTarget, imgWrap.nextSibling);
+          }
+        }
+      } else {
+        // Walk up to direct child of #article-editor
+        var topBlk = anchorEl;
+        while (topBlk && topBlk.parentNode && topBlk.parentNode !== preview) {
+          topBlk = topBlk.parentNode;
+        }
+        if (!topBlk || topBlk.parentNode !== preview) {
+          preview.appendChild(imgWrap);
+          focusTarget = document.createElement('p');
+          focusTarget.innerHTML = '<br>';
+          preview.appendChild(focusTarget);
+        } else if (topBlk.tagName === 'HR' || (topBlk.classList && topBlk.classList.contains('md-img-wrap')) || (topBlk.classList && topBlk.classList.contains('md-table-wrap'))) {
+          preview.insertBefore(imgWrap, topBlk.nextSibling);
+          if (!imgWrap.nextElementSibling || (imgWrap.nextElementSibling.classList && imgWrap.nextElementSibling.classList.contains('md-img-wrap'))) {
+            focusTarget = document.createElement('p');
+            focusTarget.innerHTML = '<br>';
+            preview.insertBefore(focusTarget, imgWrap.nextSibling);
+          } else {
+            focusTarget = imgWrap.nextElementSibling;
+          }
+        } else {
+          // Top-level text block (P / DIV / H1-H4 / BLOCKQUOTE)
+          var isEmptyBlk = !(topBlk.textContent || '').trim() && !topBlk.querySelector('img');
+          if (isEmptyBlk) {
+            preview.insertBefore(imgWrap, topBlk);
+            focusTarget = topBlk;
+          } else {
+            var beforeR = document.createRange();
+            beforeR.selectNodeContents(topBlk);
+            beforeR.setEnd(r.startContainer, r.startOffset);
+            var afterR = document.createRange();
+            afterR.selectNodeContents(topBlk);
+            afterR.setStart(r.endContainer, r.endOffset);
+            var beforeEmpty = !(beforeR.toString() || '').trim();
+            var afterEmpty = !(afterR.toString() || '').trim();
+            if (beforeEmpty) {
+              preview.insertBefore(imgWrap, topBlk);
+              focusTarget = topBlk;
+            } else if (afterEmpty) {
+              preview.insertBefore(imgWrap, topBlk.nextSibling);
+              if (!imgWrap.nextElementSibling || (imgWrap.nextElementSibling.classList && imgWrap.nextElementSibling.classList.contains('md-img-wrap'))) {
+                focusTarget = document.createElement('p');
+                focusTarget.innerHTML = '<br>';
+                preview.insertBefore(focusTarget, imgWrap.nextSibling);
+              } else {
+                focusTarget = imgWrap.nextElementSibling;
+              }
+            } else {
+              // Cursor is right in the middle of a paragraph: split cleanly at cursor!
+              var afterFrag = afterR.extractContents();
+              var afterP = document.createElement('p');
+              afterP.appendChild(afterFrag);
+              if (!(afterP.textContent || '').trim() && !afterP.querySelector('img')) {
+                afterP.innerHTML = '<br>';
+              }
+              preview.insertBefore(imgWrap, topBlk.nextSibling);
+              preview.insertBefore(afterP, imgWrap.nextSibling);
+              focusTarget = afterP;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Place caret right after the inserted image so sequential multi-image inserts stay in exact order
+  try {
+    var newRange = document.createRange();
+    if (focusTarget && preview.contains(focusTarget)) {
+      newRange.setStart(focusTarget, 0);
+      newRange.collapse(true);
+    } else {
+      var idxAfter = Array.prototype.indexOf.call(preview.childNodes, imgWrap) + 1;
+      newRange.setStart(preview, idxAfter);
+      newRange.collapse(true);
+    }
+    var liveSel = window.getSelection();
+    if (liveSel) {
+      liveSel.removeAllRanges();
+      liveSel.addRange(newRange);
+    }
+    window._savedEditorRange = newRange.cloneRange();
+  } catch (_se) {}
+
+  scheduleArticleAutosave();
+  if (typeof updateArticleLiveMetrics === 'function') {
+    updateArticleLiveMetrics(domToMarkdown(preview));
+  }
+  return imgWrap;
+}
+
+function editInlineImageCaption(btnEl) {
+  var wrap = btnEl && btnEl.closest ? btnEl.closest('.md-img-wrap') : null;
+  var img = wrap ? wrap.querySelector('img') : null;
+  if (!wrap || !img) return;
+  var curAlt = img.getAttribute('alt') || '';
+  var nextAlt = prompt('输入图片下方图注文字（留空则不显示图注，推送公众号草稿时自动居中显示）：', curAlt);
+  if (nextAlt === null) return;
+  nextAlt = String(nextAlt).replace(/[\r\n]+/g, ' ').trim();
+  img.setAttribute('alt', nextAlt);
+  var capEl = wrap.querySelector('.md-img-caption');
+  if (nextAlt && !/^image/i.test(nextAlt)) {
+    if (!capEl) {
+      capEl = document.createElement('div');
+      capEl.className = 'md-img-caption';
+      capEl.setAttribute('data-ui-ignore', '1');
+      wrap.appendChild(capEl);
+    }
+    capEl.textContent = nextAlt;
+  } else if (capEl && capEl.parentNode) {
+    capEl.parentNode.removeChild(capEl);
+  }
+  scheduleArticleAutosave();
+  __toast(nextAlt ? '✅ 已更新图注并自动保存' : '已清除图注并自动保存', 'success');
+}
+
+function removeInlineImageBlock(btnEl) {
+  var wrap = btnEl && btnEl.closest ? btnEl.closest('.md-img-wrap') : null;
+  if (!wrap || !wrap.parentNode) return;
+  wrap.parentNode.removeChild(wrap);
+  scheduleArticleAutosave();
+  var preview = document.getElementById('article-editor');
+  if (preview && typeof updateArticleLiveMetrics === 'function') {
+    updateArticleLiveMetrics(domToMarkdown(preview));
+  }
+  __toast('🗑 已删除插图并自动保存', 'info');
+}
+
 function handleArticlePlainPaste(e) {
-  // 粘贴时剥离杂乱外站字号/颜色/背景，同时完整保留文章内部的圆点列表(ul/li)、加粗、代码胶囊与引用超链接
+  // 粘贴时：若剪贴板直接是截图/图片文件，自动上传并插到光标处；否则剥离杂乱外站样式，完整保留圆点列表、加粗、代码与引用链接
   if (!window._visualEditMode) return;
   e.preventDefault();
   var cd = e.clipboardData || window.clipboardData;
   var rawHtml = cd ? (cd.getData('text/html') || '') : '';
   var text = cd ? (cd.getData('text/plain') || '') : '';
+  if (cd && !(text || '').trim()) {
+    var pastedImgs = [];
+    if (cd.items && cd.items.length) {
+      for (var pi = 0; pi < cd.items.length; pi++) {
+        var it = cd.items[pi];
+        if (it && it.kind === 'file' && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(it.type || '')) {
+          var pf = it.getAsFile();
+          if (pf) pastedImgs.push(pf);
+        }
+      }
+    }
+    if (!pastedImgs.length && cd.files && cd.files.length) {
+      for (var fi = 0; fi < cd.files.length; fi++) {
+        var ff = cd.files[fi];
+        if (ff && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(ff.type || '')) pastedImgs.push(ff);
+      }
+    }
+    if (pastedImgs.length) {
+      rememberArticleEditorRange();
+      uploadAndInsertInlineImages(pastedImgs);
+      return;
+    }
+  }
   var hasSemantic = rawHtml && /<(?:ul|ol|li|strong|b|em|i|code|a|h[1-4]|blockquote|sup)\b/i.test(rawHtml);
 
   if (hasSemantic) {
