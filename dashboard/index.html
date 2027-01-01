@@ -5072,6 +5072,8 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button id="btn-dock-h3" type="button" onmousedown="event.preventDefault();setCurrentBlockTag(\'H3\')" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="将光标所在行设为三级小节标题 (###)">H3 小节</button>' +
         '<button id="btn-dock-p" type="button" onmousedown="event.preventDefault();setCurrentBlockTag(\'P\')" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap" title="将光标所在行恢复为普通正文段落">正文</button>' +
         '<button id="btn-dock-quote" type="button" onmousedown="event.preventDefault();setCurrentBlockTag(\'BLOCKQUOTE\')" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap" title="将光标所在行设为引用块 (>)">❝ 引用</button>' +
+        '<button id="btn-dock-ul" type="button" onmousedown="event.preventDefault();toggleListBlock(\'UL\')" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="将光标所在行或选中的多段转为圆点列表（再点取消）">• 列表</button>' +
+        '<button id="btn-dock-ol" type="button" onmousedown="event.preventDefault();toggleListBlock(\'OL\')" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="将光标所在行或选中的多段转为编号列表（再点取消）">1. 编号</button>' +
         '<button type="button" onmousedown="event.preventDefault();document.execCommand(\'bold\');scheduleArticleAutosave()" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.1);color:#fff;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap" title="选中文字加粗 (⌘B)">B 加粗</button>' +
         '<button id="btn-format-painter" type="button" onmousedown="event.preventDefault();activateFormatPainter(false)" ondblclick="event.preventDefault();activateFormatPainter(true)" style="border:1px solid rgba(253,230,138,0.45);background:rgba(251,191,36,0.14);color:#fde68a;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="真正格式刷：先点源标题/段落，点一下格式刷（双击连续刷），再点目标段落即可刷成相同标题或加粗格式">🖌️ 格式刷</button>' +
         '<button type="button" onmousedown="event.preventDefault();cleanBlockOrSelectionFormat()" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#cbd5e1;border-radius:6px;padding:3px 6px;font-size:11.5px;cursor:pointer" title="清除粘贴带入的杂乱字号/背景样式">🧹</button>' +
@@ -9146,8 +9148,11 @@ function domToMarkdown(rootEl) {
       var liIdx = 1;
       Array.prototype.forEach.call(node.children, function(li) {
         if (li.tagName && li.tagName.toUpperCase() === 'LI') {
-          var prefix = tag === 'OL' ? ((liIdx++) + '. ') : '- ';
-          items.push(prefix + _inlineDomToMd(li).replace(/\n+/g, ' ').trim());
+          var liTxt = _inlineDomToMd(li).replace(/\n+/g, ' ').trim();
+          if (liTxt) {
+            var prefix = tag === 'OL' ? ((liIdx++) + '. ') : '- ';
+            items.push(prefix + liTxt);
+          }
         }
       });
       if (items.length) blocks.push(items.join('\n'));
@@ -9188,11 +9193,112 @@ function domToMarkdown(rootEl) {
   return blocks.join('\n\n').trim();
 }
 
+function _sanitizePastedHtml(rawHtml) {
+  var box = document.createElement('div');
+  box.innerHTML = rawHtml || '';
+  Array.prototype.forEach.call(box.querySelectorAll('script,style,meta,link,iframe,object,[data-ui-ignore="1"]'), function(n) {
+    if (n.parentNode) n.parentNode.removeChild(n);
+  });
+  var allowedTags = {
+    UL:1, OL:1, LI:1, P:1, DIV:1, H1:1, H2:1, H3:1, H4:1, BLOCKQUOTE:1,
+    STRONG:1, B:1, EM:1, I:1, CODE:1, A:1, SUP:1, BR:1, TABLE:1, THEAD:1, TBODY:1, TR:1, TH:1, TD:1
+  };
+  function cleanNode(node) {
+    if (node.nodeType === 8) { // comment
+      if (node.parentNode) node.parentNode.removeChild(node);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    Array.prototype.slice.call(node.childNodes).forEach(cleanNode);
+    var tag = node.tagName.toUpperCase();
+    if (!allowedTags[tag]) {
+      var frag = document.createDocumentFragment();
+      while (node.firstChild) frag.appendChild(node.firstChild);
+      if (node.parentNode) node.parentNode.replaceChild(frag, node);
+      return;
+    }
+    var keepHref = tag === 'A' ? node.getAttribute('href') : null;
+    var keepTarget = tag === 'A' ? node.getAttribute('target') : null;
+    var keepTitle = tag === 'A' ? node.getAttribute('title') : null;
+    var keepClass = (node.className && /cite-badge|cite-link/.test(String(node.className))) ? String(node.className) : '';
+    var keepCiteUrl = node.getAttribute('data-cite-url');
+    var keepCiteNum = node.getAttribute('data-cite-num');
+    Array.prototype.slice.call(node.attributes).forEach(function(a) { node.removeAttribute(a.name); });
+    if (keepHref && /^https?:\/\//i.test(keepHref)) {
+      node.setAttribute('href', keepHref);
+      if (keepTarget) node.setAttribute('target', keepTarget);
+      if (keepTitle) node.setAttribute('title', keepTitle);
+    }
+    if (keepClass) node.className = keepClass;
+    if (keepCiteUrl) node.setAttribute('data-cite-url', keepCiteUrl);
+    if (keepCiteNum) node.setAttribute('data-cite-num', keepCiteNum);
+    // Drop empty <li>
+    if (tag === 'LI' && !(node.textContent || '').trim()) {
+      if (node.parentNode) node.parentNode.removeChild(node);
+    }
+  }
+  Array.prototype.slice.call(box.childNodes).forEach(cleanNode);
+  // Chrome often copies selected <li> items without an outer <ul>: wrap consecutive bare <li>s in <ul>
+  var kids = Array.prototype.slice.call(box.childNodes);
+  var openUl = null;
+  for (var i = 0; i < kids.length; i++) {
+    var k = kids[i];
+    if (k.nodeType === 1 && k.tagName.toUpperCase() === 'LI') {
+      if (!openUl) {
+        openUl = document.createElement('ul');
+        box.insertBefore(openUl, k);
+      }
+      openUl.appendChild(k);
+    } else if (k.nodeType === 3 && !(k.nodeValue || '').trim()) {
+      if (openUl) box.removeChild(k);
+    } else {
+      openUl = null;
+    }
+  }
+  return box;
+}
+
 function handleArticlePlainPaste(e) {
-  // 粘贴外部文字时自动剥离杂乱字号/颜色/背景，只保留纯文本并继承当前标题或段落样式
+  // 粘贴时剥离杂乱外站字号/颜色/背景，同时完整保留文章内部的圆点列表(ul/li)、加粗、代码胶囊与引用超链接
   if (!window._visualEditMode) return;
   e.preventDefault();
-  var text = (e.clipboardData || window.clipboardData).getData('text/plain') || '';
+  var cd = e.clipboardData || window.clipboardData;
+  var rawHtml = cd ? (cd.getData('text/html') || '') : '';
+  var text = cd ? (cd.getData('text/plain') || '') : '';
+  var hasSemantic = rawHtml && /<(?:ul|ol|li|strong|b|em|i|code|a|h[1-4]|blockquote|sup)\b/i.test(rawHtml);
+
+  if (hasSemantic) {
+    var cleanBox = _sanitizePastedHtml(rawHtml);
+    var preview = document.getElementById('article-editor');
+    var hasBlockKids = !!cleanBox.querySelector('ul,ol,li,p,h1,h2,h3,h4,blockquote,table');
+    var curBlk = _getCurrentSelectionArticleBlock();
+    // If pasting block elements (e.g. cut <ul><li>...</ul>) into an empty paragraph or right after a paragraph, insert cleanly at block level so we never nest <ul> inside <p>
+    if (preview && hasBlockKids && curBlk && curBlk.parentNode === preview && !(curBlk.textContent || '').trim()) {
+      var frag = document.createDocumentFragment();
+      var lastIns = null;
+      while (cleanBox.firstChild) {
+        lastIns = cleanBox.firstChild;
+        frag.appendChild(lastIns);
+      }
+      curBlk.parentNode.replaceChild(frag, curBlk);
+      if (lastIns && lastIns.nodeType === 1) _placeCaretInBlock(lastIns, null, null);
+    } else if (document.queryCommandSupported && document.queryCommandSupported('insertHTML')) {
+      document.execCommand('insertHTML', false, cleanBox.innerHTML);
+    } else {
+      document.execCommand('insertText', false, text);
+    }
+    // Prune any empty <ul>/<ol> left behind after cut/paste
+    if (preview) {
+      Array.prototype.forEach.call(preview.querySelectorAll('ul,ol'), function(lst) {
+        if (!lst.querySelector('li') || !(lst.textContent || '').trim()) {
+          if (lst.parentNode) lst.parentNode.removeChild(lst);
+        }
+      });
+    }
+    scheduleArticleAutosave();
+    return;
+  }
+
   if (document.queryCommandSupported && document.queryCommandSupported('insertText')) {
     document.execCommand('insertText', false, text);
   } else {
@@ -9213,7 +9319,9 @@ var _BLOCK_TAG_LABELS = {
   H3: '小节标题 H3',
   H4: '四级标题 H4',
   P: '普通正文',
-  BLOCKQUOTE: '引用块'
+  BLOCKQUOTE: '引用块',
+  UL_LI: '圆点列表 •',
+  OL_LI: '编号列表 1.'
 };
 
 window._formatPainterState = null;
@@ -9227,16 +9335,140 @@ function _getCurrentSelectionArticleBlock() {
   return _findTopLevelArticleBlock(node, preview);
 }
 
+function _getSelectedArticleBlocks() {
+  var preview = document.getElementById('article-editor');
+  if (!preview) return [];
+  var sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return [];
+  var range = sel.getRangeAt(0);
+  if (range.collapsed) {
+    var single = _getCurrentSelectionArticleBlock();
+    return single ? [single] : [];
+  }
+  var hits = [];
+  var cands = preview.querySelectorAll('p, div, li, blockquote, h2, h3, h4');
+  for (var i = 0; i < cands.length; i++) {
+    var el = cands[i];
+    if (el.getAttribute('data-ui-ignore') === '1') continue;
+    // Skip wrapper divs that contain child blocks or non-top-level nodes
+    if (el.tagName === 'DIV' && el.parentNode !== preview) continue;
+    if (el.tagName === 'P' && el.parentNode && el.parentNode.tagName === 'LI') continue;
+    try {
+      if (range.intersectsNode(el)) hits.push(el);
+    } catch (_ie) {}
+  }
+  if (!hits.length) {
+    var fb = _getCurrentSelectionArticleBlock();
+    if (fb) hits.push(fb);
+  }
+  return hits;
+}
+
+function _unwrapLiToTag(liEl, targetTag) {
+  var listEl = liEl && liEl.parentNode;
+  if (!listEl || (listEl.tagName !== 'UL' && listEl.tagName !== 'OL') || !listEl.parentNode) return liEl;
+  var parent = listEl.parentNode;
+  var newEl = document.createElement(String(targetTag || 'P').toLowerCase());
+  if (/^H[1-4]$/i.test(targetTag || '')) {
+    newEl.textContent = (liEl.textContent || '').trim();
+  } else {
+    newEl.innerHTML = liEl.innerHTML;
+  }
+  var afterLis = [];
+  var cur = liEl.nextElementSibling;
+  while (cur) {
+    afterLis.push(cur);
+    cur = cur.nextElementSibling;
+  }
+  listEl.removeChild(liEl);
+  parent.insertBefore(newEl, listEl.nextSibling);
+  if (afterLis.length) {
+    var tailList = document.createElement(listEl.tagName.toLowerCase());
+    afterLis.forEach(function(item) { tailList.appendChild(item); });
+    parent.insertBefore(tailList, newEl.nextSibling);
+  }
+  if (!listEl.children.length) parent.removeChild(listEl);
+  return newEl;
+}
+
+function toggleListBlock(listTag, explicitBlks) {
+  var preview = document.getElementById('article-editor');
+  if (!preview) return null;
+  listTag = String(listTag || 'UL').toUpperCase() === 'OL' ? 'OL' : 'UL';
+  if (!window._visualEditMode) {
+    toggleVisualDirectEdit((explicitBlks && explicitBlks[0]) || null, null, null);
+  }
+  var blks = explicitBlks && explicitBlks.length ? explicitBlks : _getSelectedArticleBlocks();
+  if (!blks.length) {
+    __toast('请先选中要加圆点/编号的段落，或把光标点到那一行', 'info');
+    return null;
+  }
+  // Check if all selected blocks are already LI inside listTag -> unwrap to P
+  var allInSameList = blks.every(function(b) {
+    return b.tagName === 'LI' && b.parentNode && b.parentNode.tagName === listTag;
+  });
+  var lastEl = null;
+  if (allInSameList) {
+    blks.forEach(function(b) { lastEl = _unwrapLiToTag(b, 'P'); });
+    if (lastEl) _placeCaretInBlock(lastEl, null, null);
+    _updateDockActiveBlockBadge();
+    scheduleArticleAutosave();
+    __toast('✅ 已取消列表恢复为普通正文', 'success');
+    return lastEl;
+  }
+  // Convert selected blocks into a list of listTag
+  var newList = document.createElement(listTag.toLowerCase());
+  var firstAnchor = blks[0].tagName === 'LI' ? blks[0].parentNode : blks[0];
+  if (firstAnchor && firstAnchor.parentNode) {
+    firstAnchor.parentNode.insertBefore(newList, firstAnchor);
+  } else {
+    preview.appendChild(newList);
+  }
+  blks.forEach(function(b) {
+    var oldParent = b.parentNode;
+    var li = document.createElement('li');
+    li.innerHTML = b.innerHTML;
+    newList.appendChild(li);
+    if (b.parentNode) b.parentNode.removeChild(b);
+    if (oldParent && (oldParent.tagName === 'UL' || oldParent.tagName === 'OL') && !oldParent.children.length && oldParent.parentNode) {
+      oldParent.parentNode.removeChild(oldParent);
+    }
+    lastEl = li;
+  });
+  // Merge with adjacent same-tag list if immediately touching
+  if (newList.previousElementSibling && newList.previousElementSibling.tagName === listTag) {
+    var prevLst = newList.previousElementSibling;
+    while (newList.firstChild) prevLst.appendChild(newList.firstChild);
+    if (newList.parentNode) newList.parentNode.removeChild(newList);
+    newList = prevLst;
+  }
+  if (newList.nextElementSibling && newList.nextElementSibling.tagName === listTag) {
+    var nextLst = newList.nextElementSibling;
+    while (nextLst.firstChild) newList.appendChild(nextLst.firstChild);
+    if (nextLst.parentNode) nextLst.parentNode.removeChild(nextLst);
+  }
+  if (lastEl) _placeCaretInBlock(lastEl, null, null);
+  _updateDockActiveBlockBadge();
+  scheduleArticleAutosave();
+  __toast('✅ 已设为「' + (listTag === 'OL' ? '编号列表 1.' : '圆点列表 •') + '」（共 ' + blks.length + ' 段）', 'success');
+  return lastEl;
+}
+
 function _updateDockActiveBlockBadge() {
   if (!window._visualEditMode) return;
   var blk = _getCurrentSelectionArticleBlock();
   var tag = blk ? blk.tagName.toUpperCase() : '';
   if (tag === 'DIV') tag = 'P';
+  if (tag === 'LI' && blk && blk.parentNode) {
+    tag = blk.parentNode.tagName.toUpperCase() === 'OL' ? 'OL_LI' : 'UL_LI';
+  }
   var map = [
     ['btn-dock-h2', 'H2'],
     ['btn-dock-h3', 'H3'],
     ['btn-dock-p', 'P'],
-    ['btn-dock-quote', 'BLOCKQUOTE']
+    ['btn-dock-quote', 'BLOCKQUOTE'],
+    ['btn-dock-ul', 'UL_LI'],
+    ['btn-dock-ol', 'OL_LI']
   ];
   for (var i = 0; i < map.length; i++) {
     var btn = document.getElementById(map[i][0]);
@@ -9259,12 +9491,23 @@ function setCurrentBlockTag(targetTag, explicitBlk) {
     __toast('请先把光标点到要修改的那一行文字里', 'info');
     return null;
   }
+  targetTag = String(targetTag || 'P').toUpperCase();
+  if (targetTag === 'UL_LI' || targetTag === 'OL_LI') {
+    return toggleListBlock(targetTag === 'OL_LI' ? 'OL' : 'UL', [blk]);
+  }
   var curTag = blk.tagName.toUpperCase();
   if (curTag === 'TABLE' || curTag === 'UL' || curTag === 'OL' || curTag === 'PRE') {
-    __toast('表格/列表/代码块暂不支持直接转为标题', 'info');
+    __toast('表格/代码块暂不支持直接转为标题', 'info');
     return blk;
   }
-  targetTag = String(targetTag || 'P').toUpperCase();
+  if (curTag === 'LI') {
+    var unwrapped = _unwrapLiToTag(blk, targetTag);
+    _placeCaretInBlock(unwrapped, null, null);
+    _updateDockActiveBlockBadge();
+    scheduleArticleAutosave();
+    __toast('✅ 已设为「' + (_BLOCK_TAG_LABELS[targetTag] || targetTag) + '」', 'success');
+    return unwrapped;
+  }
   var newEl = document.createElement(targetTag.toLowerCase());
   if (/^H[1-4]$/.test(targetTag)) {
     // Headings use pure text so we don't emit redundant **## 标题**
@@ -9310,8 +9553,11 @@ function activateFormatPainter(lockContinuous) {
   }
   var tag = blk.tagName.toUpperCase();
   if (tag === 'DIV') tag = 'P';
+  if (tag === 'LI' && blk.parentNode) {
+    tag = blk.parentNode.tagName.toUpperCase() === 'OL' ? 'OL_LI' : 'UL_LI';
+  }
   if (!_BLOCK_TAG_LABELS[tag]) {
-    __toast('请先将光标放在标题（H2/H3）、正文或引用段落上再取样', 'info');
+    __toast('请先将光标放在标题（H2/H3）、正文、引用或列表段落上再取样', 'info');
     return;
   }
   var allBold = false;
