@@ -4215,6 +4215,79 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         except Exception as e:
             self._json({"ok": False, "error": _safe_err(e)})
 
+    def _gather_annotation_web_evidence(self, ann_rows):
+        """When annotations ask for research/fact-checking or cite URLs, fetch real web snippets + primary URLs."""
+        import urllib.parse as _up
+        import urllib.request as _ur
+
+        evidence_chunks = []
+        seen_urls = set()
+
+        # 1. Explicit URLs mentioned inside annotations
+        for r in ann_rows:
+            note = str(r["note"] or "")
+            for u in re.findall(r"https?://[^\s\)\]>\"']+", note):
+                if u in seen_urls or len(seen_urls) >= 4:
+                    continue
+                seen_urls.add(u)
+                try:
+                    fetched = _fetch_and_cache_page_text(u)
+                    txt = (fetched.get("text") or "").strip()
+                    if txt:
+                        evidence_chunks.append(f"- 一手来源 {u}\n  摘要：{txt[:900]}")
+                except Exception:
+                    pass
+
+        # 2. Research trigger keywords -> lightweight DuckDuckGo HTML search (no API key needed)
+        research_kw = ("调研", "查证", "实证", "搜索", "评测", "对比", "数据", "价格", "收费", "真假", "真实")
+        queries = []
+        for r in ann_rows:
+            note = str(r["note"] or "").strip()
+            has_kw = any(k in note for k in research_kw) or bool(re.search(r"[A-Za-z][A-Za-z0-9_-]{3,}", note))
+            if has_kw:
+                q = re.sub(r"[，。！？、；：“”\"'（）()]+", " ", note)
+                q = re.sub(r"\s+", " ", q).strip()[:90]
+                if q and q not in queries:
+                    queries.append(q)
+
+        for q in queries[:2]:
+            try:
+                search_url = "https://html.duckduckgo.com/html/?q=" + _up.quote(q)
+                req = _ur.Request(
+                    search_url,
+                    headers={
+                        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                    },
+                )
+                with _ur.urlopen(req, timeout=6) as resp:
+                    html = resp.read().decode("utf-8", errors="replace")
+                matches = re.findall(
+                    r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>[\s\S]*?<a[^>]*class="result__snippet"[^>]*>(.*?)</a>',
+                    html,
+                )
+                added = 0
+                for raw_href, raw_title, raw_snip in matches:
+                    if added >= 3:
+                        break
+                    real_url = raw_href
+                    if "uddg=" in raw_href:
+                        qs = _up.parse_qs(_up.urlparse(raw_href).query)
+                        if qs.get("uddg"):
+                            real_url = qs["uddg"][0]
+                    if not real_url.startswith("http") or real_url in seen_urls:
+                        continue
+                    seen_urls.add(real_url)
+                    clean_t = re.sub(r"<[^>]+>", "", raw_title).strip()
+                    clean_s = re.sub(r"<[^>]+>", "", raw_snip).strip()
+                    if clean_t or clean_s:
+                        evidence_chunks.append(f"- 检索命中《{clean_t}》({real_url})\n  摘录：{clean_s[:360]}")
+                        added += 1
+            except Exception:
+                continue
+
+        return "\n".join(evidence_chunks[:6])
+
     def _apply_article_annotations(self, body):
         """Apply all open paragraph annotations for a project in one coherent surgical revision pass."""
         project_id = int(body.get("project_id") or 0)
@@ -4263,6 +4336,12 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 blk_ref = (r["block_md"] or r["anchor_quote"] or "").strip()
                 ann_lines.append(f"【批注 #{idx}】\n- 对应原文段落：{blk_ref[:600]}\n- 老板修改要求：{r['note']}")
 
+            web_evidence = ""
+            try:
+                web_evidence = self._gather_annotation_web_evidence(ann_rows)
+            except Exception:
+                web_evidence = ""
+
             from openai import OpenAI
             from article.multi_model import (
                 GW_MODEL_BULK,
@@ -4272,20 +4351,27 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 resolve_gateway_credentials,
             )
 
-            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
+            default_m = (GW_MODEL_WRITER or GW_MODEL_BULK or "claude-sonnet-5") if web_evidence else (GW_MODEL_BULK or "claude-sonnet-5")
+            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gpt-6.2-sol") else default_m
             api_key, api_base = resolve_gateway_credentials(model)
             if not api_key:
                 self._json({"ok": False, "error": "写作模型密钥未配置"})
                 return
 
+            evidence_block = (
+                "\n\n【联网检索一手实证资料（引用真实数据时用 [[n]](url) 标注并保持全文编号连续）】：\n" + web_evidence
+                if web_evidence
+                else ""
+            )
+
             prompt = (
                 "你是《蔚满漫行记》专栏主笔。老板通篇审阅完下面这篇文章，在具体段落挂了若干条精准批注。"
                 "请你**严格按每一条批注逐一落实修改，且绝对不要乱改未被批注的其他段落**。\n\n"
-                "【老板全部待处理批注】：\n" + "\n\n".join(ann_lines) + "\n\n"
+                "【老板全部待处理批注】：\n" + "\n\n".join(ann_lines) + evidence_block + "\n\n"
                 "【当前全文 Markdown】：\n" + cur_body + "\n\n"
                 "铁律：\n"
-                "1. 100% 落实上述每一条批注（若要求写详细就补齐具体背景要素、案例与因果；若要求删改就利落删改）；\n"
-                "2. 未被批注的段落、表格、小标题、以及全文已有的 `[[n]](https://...)` 引用超链接必须原样完整保留；\n"
+                "1. 100% 落实上述每一条批注（若要求调研实证或写详细，必须给出具体数据、官方规则、真实案例与适用边界，严禁写没有事实依据的似是而非套话，严禁一刀切无脑吹或无脑喷）；\n"
+                "2. 未被批注的段落、表格、小标题、以及全文已有的 `[[n]](https://...)` 引用超链接必须原样完整保留（若有新增引用链接请顺延编号）；\n"
                 "3. 保持手机竖屏短段（单段尽量 ≤ 120 字）、零纯数字反引号、零裸 `$`、零半角 `~`、零虚构职场小剧场；\n"
                 "4. **只直接输出修改后的完整正文 Markdown（从 `# 标题` 开始，不要加 YAML 头或任何解释性前缀）**。"
             )
@@ -6884,7 +6970,7 @@ def _get_app_build_info():
         except Exception:
             meta = {}
 
-    ver = str(meta.get("version") or "v2.9")
+    ver = str(meta.get("version") or "v2.10")
     commit = str(meta.get("commit") or build_hash[:7])
     dep_str = str(meta.get("deployed_at") or deployed_at)
     note = str(meta.get("note") or "")

@@ -9754,6 +9754,10 @@ async function expandHoveredBlockInPlace(e) {
 // 📝 段落批注：随读随标 + 持久化 + 一键按全部批注集中改稿
 // ================================================================
 window._articleAnnotations = [];
+window._annAutoApplyTimer = null;
+window._annAutoApplySec = 0;
+window._annAutoApplyPaused = false;
+window._annApplyingNow = false;
 
 async function _parseApiJson(resp) {
   var txt = await resp.text();
@@ -9764,7 +9768,77 @@ async function _parseApiJson(resp) {
   }
 }
 
+function _ensureAnnotationsFloatingPill() {
+  var pill = document.getElementById('annotations-floating-pill');
+  if (pill) return pill;
+  pill = document.createElement('div');
+  pill.id = 'annotations-floating-pill';
+  pill.setAttribute('data-ui-ignore', '1');
+  pill.style.cssText = 'display:none;position:fixed;right:24px;bottom:24px;z-index:955;background:rgba(15,23,42,0.94);color:#fef3c7;padding:10px 14px;border-radius:14px;box-shadow:0 12px 32px rgba(15,23,42,0.34);border:1.5px solid rgba(245,158,11,0.7);backdrop-filter:blur(8px);align-items:center;gap:10px;max-width:92vw;font-size:12.5px';
+  pill.innerHTML =
+    '<div style="display:flex;flex-direction:column;gap:2px">' +
+      '<strong id="ann-pill-title" style="color:#fde68a;font-size:12.5px">📝 待改批注 0 条</strong>' +
+      '<span id="ann-pill-sub" style="color:#cbd5e1;font-size:11px">停笔后自动按批注调研改稿</span>' +
+    '</div>' +
+    '<button id="btn-pill-apply-now" type="button" onclick="runBatchApplyAnnotations(false)" style="border:none;background:#f59e0b;color:#111827;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap">⚡ 立即改稿</button>' +
+    '<button id="btn-pill-toggle-auto" type="button" onclick="toggleAnnotationAutoApply()" style="border:1px solid rgba(251,191,36,0.45);background:rgba(255,255,255,0.08);color:#fde68a;border-radius:8px;padding:5px 9px;font-size:11.5px;cursor:pointer;white-space:nowrap">⏸ 暂停自动</button>';
+  document.body.appendChild(pill);
+  return pill;
+}
+
+function _stopAnnotationAutoCountdown() {
+  if (window._annAutoApplyTimer) {
+    clearInterval(window._annAutoApplyTimer);
+    window._annAutoApplyTimer = null;
+  }
+  window._annAutoApplySec = 0;
+}
+
+function _startAnnotationAutoCountdown(seconds) {
+  _stopAnnotationAutoCountdown();
+  var list = window._articleAnnotations || [];
+  if (!list.length || window._annAutoApplyPaused || window._annApplyingNow) {
+    _updateAnnotationsBatchBar();
+    return;
+  }
+  window._annAutoApplySec = seconds || 45;
+  _updateAnnotationsBatchBar();
+  window._annAutoApplyTimer = setInterval(function() {
+    var curList = window._articleAnnotations || [];
+    if (!curList.length || window._annApplyingNow) {
+      _stopAnnotationAutoCountdown();
+      _updateAnnotationsBatchBar();
+      return;
+    }
+    if (window._annAutoApplyPaused) {
+      _updateAnnotationsBatchBar();
+      return;
+    }
+    var hasOpenBox = !!document.querySelector('.para-annotation-editor');
+    if (hasOpenBox || window._visualEditMode || window._mdEditMode) {
+      _updateAnnotationsBatchBar();
+      return;
+    }
+    window._annAutoApplySec = Math.max(0, (window._annAutoApplySec || 0) - 1);
+    _updateAnnotationsBatchBar();
+    if (window._annAutoApplySec <= 0) {
+      _stopAnnotationAutoCountdown();
+      runBatchApplyAnnotations(true);
+    }
+  }, 1000);
+}
+
+function toggleAnnotationAutoApply() {
+  window._annAutoApplyPaused = !window._annAutoApplyPaused;
+  if (!window._annAutoApplyPaused && (window._articleAnnotations || []).length > 0 && !window._annAutoApplyTimer) {
+    _startAnnotationAutoCountdown(45);
+  } else {
+    _updateAnnotationsBatchBar();
+  }
+}
+
 async function loadArticleAnnotations(pid) {
+  _stopAnnotationAutoCountdown();
   window._articleAnnotations = [];
   if (!pid) { _updateAnnotationsBatchBar(); return; }
   try {
@@ -9780,13 +9854,47 @@ async function loadArticleAnnotations(pid) {
 function _updateAnnotationsBatchBar() {
   var bar = document.getElementById('annotations-batch-bar');
   var cntEl = document.getElementById('annotations-batch-count');
+  var pill = _ensureAnnotationsFloatingPill();
   var list = window._articleAnnotations || [];
-  if (!bar) return;
-  if (list.length > 0) {
-    bar.style.display = 'flex';
-    if (cntEl) cntEl.textContent = '📝 待处理批注 ' + list.length + ' 条';
-  } else {
-    bar.style.display = 'none';
+  var editorVisible = !!document.getElementById('article-editor');
+  if (bar) {
+    if (list.length > 0) {
+      bar.style.display = 'flex';
+      if (cntEl) cntEl.textContent = '📝 待处理批注 ' + list.length + ' 条';
+    } else {
+      bar.style.display = 'none';
+    }
+  }
+  if (pill) {
+    if (list.length > 0 && editorVisible) {
+      pill.style.display = 'flex';
+      var tEl = document.getElementById('ann-pill-title');
+      var sEl = document.getElementById('ann-pill-sub');
+      var bAuto = document.getElementById('btn-pill-toggle-auto');
+      var bNow = document.getElementById('btn-pill-apply-now');
+      if (tEl) tEl.textContent = '📝 待改批注 ' + list.length + ' 条';
+      var hasOpenBox = !!document.querySelector('.para-annotation-editor');
+      if (sEl) {
+        if (window._annApplyingNow) {
+          sEl.textContent = '⏳ 正在联网实证并按全部批注改稿…';
+        } else if (window._annAutoApplyPaused) {
+          sEl.textContent = '已暂停自动改稿，可点右侧按钮手动触发';
+        } else if (hasOpenBox || window._visualEditMode || window._mdEditMode) {
+          sEl.textContent = '正在继续编辑/批注，停笔后自动开始倒计时';
+        } else if (window._annAutoApplyTimer && window._annAutoApplySec > 0) {
+          sEl.textContent = '停笔 ' + window._annAutoApplySec + 's 后自动按批注改稿并存新版';
+        } else {
+          sEl.textContent = '继续标完停笔 45s 自动改，或点右侧立即改';
+        }
+      }
+      if (bAuto) bAuto.textContent = window._annAutoApplyPaused ? '▶️ 开启自动' : '⏸ 暂停自动';
+      if (bNow) {
+        bNow.disabled = !!window._annApplyingNow;
+        bNow.textContent = window._annApplyingNow ? '⏳ 改稿中…' : '⚡ 立即改稿';
+      }
+    } else {
+      pill.style.display = 'none';
+    }
   }
 }
 
@@ -9829,6 +9937,14 @@ function renderInlineAnnotations() {
 
     var actBox = document.createElement('div');
     actBox.style.cssText = 'display:flex;gap:6px;flex-shrink:0';
+    var btnApplyCard = document.createElement('button');
+    btnApplyCard.type = 'button';
+    btnApplyCard.textContent = '⚡ 立即改';
+    btnApplyCard.style.cssText = 'border:1px solid #d97706;background:#f59e0b;color:#111827;border-radius:5px;padding:1px 8px;font-size:11px;font-weight:700;cursor:pointer';
+    btnApplyCard.onclick = function(ev) {
+      ev.stopPropagation();
+      runBatchApplyAnnotations(false);
+    };
     var btnEdit = document.createElement('button');
     btnEdit.type = 'button';
     btnEdit.textContent = '编辑';
@@ -9845,6 +9961,7 @@ function renderInlineAnnotations() {
       ev.stopPropagation();
       deleteArticleAnnotation(ann.id);
     };
+    actBox.appendChild(btnApplyCard);
     actBox.appendChild(btnEdit);
     actBox.appendChild(btnDel);
     card.appendChild(textSpan);
@@ -9911,14 +10028,21 @@ function _openAnnotationEditor(blk, existingAnn) {
 
   var btnSave = document.createElement('button');
   btnSave.type = 'button';
-  btnSave.className = 'btn btn-primary';
-  btnSave.style.cssText = 'font-size:11.5px;padding:4px 12px;background:#d97706;border-color:#d97706;font-weight:700';
-  btnSave.textContent = existingAnn ? '💾 更新批注' : '💾 保存批注';
+  btnSave.className = 'btn';
+  btnSave.style.cssText = 'font-size:11.5px;padding:4px 11px;background:#fff;color:#92400e;border:1px solid #f59e0b;font-weight:700';
+  btnSave.textContent = existingAnn ? '💾 更新批注（停笔自动改）' : '💾 保存批注（停笔自动改）';
 
-  async function doSave() {
+  var btnSaveAndApply = document.createElement('button');
+  btnSaveAndApply.type = 'button';
+  btnSaveAndApply.className = 'btn btn-primary';
+  btnSaveAndApply.style.cssText = 'font-size:11.5px;padding:4px 12px;background:#d97706;border-color:#d97706;font-weight:700';
+  btnSaveAndApply.textContent = '⚡ 保存并立即改稿';
+
+  async function doSave(applyImmediately) {
     var noteVal = ta.value.trim();
     if (!noteVal) { ta.focus(); return; }
     btnSave.disabled = true;
+    btnSaveAndApply.disabled = true;
     btnSave.textContent = '保存中…';
     try {
       var blkMd = _blockToMarkdownSingle(blk);
@@ -9940,22 +10064,31 @@ function _openAnnotationEditor(blk, existingAnn) {
       window._articleAnnotations = d.annotations || [];
       if (box.parentNode) box.parentNode.removeChild(box);
       renderInlineAnnotations();
-      window.__toast && window.__toast('📝 批注已保存（通篇看完后点顶部「⚡ 按全部批注一键改稿」即可集中落实）', 'success');
+      if (applyImmediately) {
+        _stopAnnotationAutoCountdown();
+        runBatchApplyAnnotations(false);
+      } else {
+        _startAnnotationAutoCountdown(45);
+        window.__toast && window.__toast('📝 批注已保存：可继续标下一处，停笔 45 秒将自动改稿（也可随时点右下角「⚡ 立即改稿」）', 'success');
+      }
     } catch (err) {
       btnSave.disabled = false;
-      btnSave.textContent = '💾 保存批注';
+      btnSaveAndApply.disabled = false;
+      btnSave.textContent = existingAnn ? '💾 更新批注（停笔自动改）' : '💾 保存批注（停笔自动改）';
       window.__toast && window.__toast('批注保存失败：' + (err.message || err), 'error');
     }
   }
 
-  btnSave.onclick = doSave;
+  btnSave.onclick = function() { doSave(false); };
+  btnSaveAndApply.onclick = function() { doSave(true); };
   ta.onkeydown = function(ev) {
-    if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') { ev.preventDefault(); doSave(); }
+    if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') { ev.preventDefault(); doSave(false); }
     if (ev.key === 'Escape') { ev.preventDefault(); if (box.parentNode) box.parentNode.removeChild(box); }
   };
 
   footer.appendChild(btnCancel);
   footer.appendChild(btnSave);
+  footer.appendChild(btnSaveAndApply);
   box.appendChild(hdr);
   box.appendChild(ta);
   box.appendChild(footer);
@@ -10007,15 +10140,22 @@ async function clearAllArticleAnnotations() {
   }
 }
 
-async function runBatchApplyAnnotations() {
+async function runBatchApplyAnnotations(isAuto) {
   var list = window._articleAnnotations || [];
   if (!list.length) {
-    window.__toast && window.__toast('当前没有待处理的批注', 'info');
+    if (!isAuto) window.__toast && window.__toast('当前没有待处理的批注', 'info');
     return;
   }
+  if (window._annApplyingNow) return;
+  window._annApplyingNow = true;
+  _stopAnnotationAutoCountdown();
+  _updateAnnotationsBatchBar();
   var btn = document.getElementById('btn-apply-all-annotations');
   var preview = document.getElementById('article-editor');
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在按 ' + list.length + ' 条批注改稿…'; }
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ 正在联网实证并按 ' + list.length + ' 条批注改稿…'; }
+  if (isAuto) {
+    window.__toast && window.__toast('🤖 检测到批注已停笔，正在自动按 ' + list.length + ' 条批注调研改稿…', 'info');
+  }
   var sy = window.scrollY;
   try {
     var fullMd = _getCleanArticleBodyMd();
@@ -10026,7 +10166,7 @@ async function runBatchApplyAnnotations() {
         project_id: window._currentEditPid || 0,
         file: window._currentEditFile || '',
         full_content: fullMd,
-        model: 'claude-sonnet-5'
+        model: ''
       })
     });
     var d = await _parseApiJson(resp);
@@ -10044,11 +10184,13 @@ async function runBatchApplyAnnotations() {
     if (window._currentEditPid && typeof loadArticleVersions === 'function') {
       loadArticleVersions(window._currentEditPid, window._currentEditFile);
     }
-    window.__toast && window.__toast('✅ 已按全部 ' + (d.resolved_count || list.length) + ' 条批注改完并存新版本，现在可继续细调文字', 'success');
+    window.__toast && window.__toast('✅ 已' + (isAuto ? '自动' : '') + '按全部 ' + (d.resolved_count || list.length) + ' 条批注改完并存新版本（不满意可在右侧一键回滚）', 'success');
   } catch (err) {
     window.__toast && window.__toast('按批注改稿失败：' + (err.message || err), 'error');
   } finally {
+    window._annApplyingNow = false;
     if (btn) { btn.disabled = false; btn.textContent = '⚡ 按全部批注一键改稿'; }
+    _updateAnnotationsBatchBar();
   }
 }
 
