@@ -5096,8 +5096,11 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<input id="inline-editor-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple style="display:none" onchange="handleInlineImageFileSelect(this)">' +
         '<button id="btn-format-painter" type="button" onmousedown="event.preventDefault();activateFormatPainter(false)" ondblclick="event.preventDefault();activateFormatPainter(true)" style="border:1px solid rgba(253,230,138,0.45);background:rgba(251,191,36,0.14);color:#fde68a;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="格式刷：选中文字点格式刷可刷字色/字号/加粗；光标在段内点格式刷可刷标题/缩进/整段格式（双击连续刷）">🖌️ 格式刷</button>' +
         '<button type="button" onmousedown="event.preventDefault();cleanBlockOrSelectionFormat()" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#cbd5e1;border-radius:6px;padding:3px 6px;font-size:11.5px;cursor:pointer" title="清除选中文字的颜色/字号，或恢复当前段落默认样式与缩进">🧹</button>' +
-        '<button type="button" onmousedown="event.preventDefault();stepSelectionFontSize(-1)" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11px;font-weight:700;cursor:pointer" title="调小选中文字（或当前段落）字号；调全局阅读视野请用右上角 A-/A+">A-</button>' +
-        '<button type="button" onmousedown="event.preventDefault();stepSelectionFontSize(1)" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11px;font-weight:700;cursor:pointer" title="调大选中文字（或当前段落）字号；调全局阅读视野请用右上角 A-/A+">A+</button>' +
+        '<span style="display:inline-flex;align-items:center;gap:2px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.24);border-radius:6px;padding:1px 3px;white-space:nowrap">' +
+          '<button type="button" onmousedown="event.preventDefault();stepSelectionFontSize(-1)" style="border:none;background:transparent;color:#e2e8f0;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer" title="调小选中文字（或当前段落）字号；调全局阅读视野请用右上角 A-/A+">A-</button>' +
+          '<button id="dock-fs-indicator" type="button" onmousedown="event.preventDefault();resetSelectionFontSize()" style="border:none;background:rgba(255,255,255,0.1);color:#cbd5e1;border-radius:4px;padding:2px 5px;font-size:10.5px;font-weight:600;cursor:pointer;min-width:30px;text-align:center" title="当前局部字号（点击一键恢复默认 15px）">默认</button>' +
+          '<button type="button" onmousedown="event.preventDefault();stepSelectionFontSize(1)" style="border:none;background:transparent;color:#e2e8f0;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer" title="调大选中文字（或当前段落）字号；调全局阅读视野请用右上角 A-/A+">A+</button>' +
+        '</span>' +
         '<button type="button" onclick="cancelVisualDirectEdit()" style="border:1px solid rgba(255,255,255,0.25);background:transparent;color:#cbd5e1;border-radius:999px;padding:4px 10px;font-size:11.5px;cursor:pointer;white-space:nowrap" title="撤销本次打开编辑后的改动">↩ 撤销本次</button>' +
         '<button id="btn-floating-save" type="button" onclick="saveArticleMdEdit()" style="border:none;background:#10b981;color:#fff;border-radius:999px;padding:5px 14px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;box-shadow:0 2px 10px rgba(16,185,129,0.45)">✓ 完成并收起 (⌘S)</button>' +
         '</div>';
@@ -10086,6 +10089,12 @@ function _updateDockActiveBlockBadge() {
     btn.style.color = active ? '#ffffff' : (map[i][1] === 'H2' ? '#bfdbfe' : '#e2e8f0');
     btn.style.borderColor = active ? '#60a5fa' : (map[i][1] === 'H2' ? 'rgba(147,197,253,0.45)' : 'rgba(255,255,255,0.22)');
   }
+  var preview = document.getElementById('article-editor');
+  var sel = window.getSelection();
+  if (preview && sel && sel.anchorNode && preview.contains(sel.anchorNode)) {
+    var curSt = _getInheritedInlineStyle(sel.anchorNode, preview);
+    _syncDockFontSizeIndicator(curSt.fs || '1em');
+  }
 }
 
 function setCurrentBlockTag(targetTag, explicitBlk) {
@@ -10164,17 +10173,112 @@ function _getEffectiveEditorRange() {
   return null;
 }
 
+var _INLINE_FS_SHORT = {
+  '0.80em': '12px',
+  '0.86em': '13px',
+  '0.92em': '14px',
+  '1em': '默认',
+  '1.08em': '16.5px',
+  '1.16em': '17.5px',
+  '1.26em': '19px'
+};
+
+function _syncDockFontSizeIndicator(fsToken) {
+  var el = document.getElementById('dock-fs-indicator');
+  if (!el) return;
+  var key = (fsToken && _INLINE_FS_SHORT[fsToken]) ? fsToken : '1em';
+  el.textContent = _INLINE_FS_SHORT[key] || '默认';
+  el.style.color = (key === '1em') ? '#cbd5e1' : '#fde68a';
+}
+
 function _getInheritedInlineStyle(node, stopRoot) {
-  var color = '', fs = '';
+  var color = '';
+  var fsMult = 1.0;
+  var hasFs = false;
   var cur = node && node.nodeType === 3 ? node.parentElement : node;
   while (cur && cur !== stopRoot) {
     if (cur.tagName && cur.tagName.toUpperCase() === 'SPAN') {
       if (!color) color = _normalizeCssColorToHex((cur.style && cur.style.color) || cur.getAttribute('data-color') || '');
-      if (!fs) fs = _normalizeFsToken((cur.style && cur.style.fontSize) || cur.getAttribute('data-fs') || '');
+      var tok = _normalizeFsToken((cur.style && cur.style.fontSize) || cur.getAttribute('data-fs') || '');
+      if (tok && tok.endsWith('em')) {
+        var v = parseFloat(tok);
+        if (!isNaN(v) && v > 0) {
+          fsMult *= v;
+          hasFs = true;
+        }
+      }
     }
     cur = cur.parentElement;
   }
-  return { color: color, fs: fs };
+  var effFs = '';
+  if (hasFs && Math.abs(fsMult - 1.0) >= 0.015) {
+    var best = _INLINE_FS_STEPS[3], bestD = 99;
+    for (var i = 0; i < _INLINE_FS_STEPS.length; i++) {
+      var d = Math.abs(parseFloat(_INLINE_FS_STEPS[i]) - fsMult);
+      if (d < bestD) { bestD = d; best = _INLINE_FS_STEPS[i]; }
+    }
+    effFs = (best === '1em') ? '' : best;
+  }
+  return { color: color, fs: effFs };
+}
+
+function _pruneEmptyInlineWrappers(root) {
+  if (!root || !root.querySelectorAll) return;
+  var els = Array.prototype.slice.call(root.querySelectorAll('span, strong, b, em, i, a'));
+  for (var i = els.length - 1; i >= 0; i--) {
+    var el = els[i];
+    if (!el.parentNode) continue;
+    if (!(el.textContent || '').length && !el.querySelector('img, br')) {
+      el.parentNode.removeChild(el);
+    }
+  }
+}
+
+function _splitOutOfAncestorStyleSpans(midTextNode, stopRoot) {
+  if (!midTextNode || !stopRoot || !stopRoot.contains(midTextNode)) return;
+  var stopBlk = _findTopLevelArticleBlock(midTextNode, stopRoot) || stopRoot;
+  var guard = 0;
+  while (guard++ < 12) {
+    // Find nearest enclosing SPAN inside stopBlk
+    var spanAnc = null;
+    var cur = midTextNode.parentElement;
+    while (cur && cur !== stopBlk && cur !== stopRoot) {
+      if (cur.tagName && cur.tagName.toUpperCase() === 'SPAN') {
+        spanAnc = cur;
+        break;
+      }
+      cur = cur.parentElement;
+    }
+    if (!spanAnc || !spanAnc.parentNode) break;
+    var spParent = spanAnc.parentNode;
+
+    var beforeR = document.createRange();
+    beforeR.setStart(spanAnc, 0);
+    beforeR.setEndBefore(midTextNode);
+    var beforeFrag = beforeR.extractContents();
+    _pruneEmptyInlineWrappers(beforeFrag);
+
+    var afterR = document.createRange();
+    afterR.setStartAfter(midTextNode);
+    afterR.setEnd(spanAnc, spanAnc.childNodes.length);
+    var afterFrag = afterR.extractContents();
+    _pruneEmptyInlineWrappers(afterFrag);
+
+    if ((beforeFrag.textContent || '').length > 0 || beforeFrag.querySelector('img, br')) {
+      var leftSp = spanAnc.cloneNode(false);
+      leftSp.appendChild(beforeFrag);
+      spParent.insertBefore(leftSp, spanAnc);
+    }
+    while (spanAnc.firstChild) {
+      spParent.insertBefore(spanAnc.firstChild, spanAnc);
+    }
+    if ((afterFrag.textContent || '').length > 0 || afterFrag.querySelector('img, br')) {
+      var rightSp = spanAnc.cloneNode(false);
+      rightSp.appendChild(afterFrag);
+      spParent.insertBefore(rightSp, spanAnc);
+    }
+    spParent.removeChild(spanAnc);
+  }
 }
 
 function _mergeAdjacentStyleSpans(container) {
@@ -10182,6 +10286,10 @@ function _mergeAdjacentStyleSpans(container) {
   var spans = container.querySelectorAll('span.md-inline-style, span[style]');
   Array.prototype.forEach.call(spans, function(sp) {
     if (!sp.parentNode) return;
+    if (!(sp.textContent || '').length && !sp.querySelector('img, br')) {
+      sp.parentNode.removeChild(sp);
+      return;
+    }
     var nxt = sp.nextSibling;
     while (nxt && nxt.nodeType === 1 && nxt.tagName.toUpperCase() === 'SPAN' &&
            (nxt.getAttribute('style') || '') === (sp.getAttribute('style') || '')) {
@@ -10234,6 +10342,7 @@ function _styleTextNodesInRange(range, mutateFn) {
     if (eOff < tn.nodeValue.length) tn.splitText(eOff);
     var mid = (sOff > 0) ? tn.splitText(sOff) : tn;
 
+    // Read effective style BEFORE splitting out of ancestor spans
     var curStyle = _getInheritedInlineStyle(mid, preview);
     var nextStyle = mutateFn(curStyle.color, curStyle.fs) || { color: curStyle.color, fs: curStyle.fs };
     var nColor = _normalizeCssColorToHex(nextStyle.color || '');
@@ -10242,50 +10351,17 @@ function _styleTextNodesInRange(range, mutateFn) {
     lastColor = nColor;
     lastFs = nFs || '1em';
 
-    var parentEl = mid.parentElement;
-    // Reuse existing single-child inline <span> cleanly instead of nesting spans
-    if (parentEl && parentEl !== preview && parentEl.tagName.toUpperCase() === 'SPAN' && parentEl.childNodes.length === 1) {
-      if (cssStr) {
-        parentEl.setAttribute('style', cssStr);
-        parentEl.className = 'md-inline-style';
-        touchedNodes.push(mid);
-      } else {
-        parentEl.parentNode.replaceChild(mid, parentEl);
-        touchedNodes.push(mid);
-      }
-    } else if (cssStr) {
+    // ALWAYS flatten/split mid out of every ancestor <span> so nested multiplicative <span>s can NEVER happen!
+    _splitOutOfAncestorStyleSpans(mid, preview);
+
+    if (cssStr) {
       var sp = document.createElement('span');
       sp.className = 'md-inline-style';
       sp.setAttribute('style', cssStr);
       mid.parentNode.insertBefore(sp, mid);
       sp.appendChild(mid);
-      touchedNodes.push(mid);
-    } else {
-      // Unwrap any outer styled <span> if the user reset back to default
-      if (parentEl && parentEl !== preview && parentEl.tagName.toUpperCase() === 'SPAN') {
-        var gp = parentEl.parentNode;
-        if (gp) {
-          var beforeNodes = [], afterNodes = [], seenMid = false;
-          Array.prototype.slice.call(parentEl.childNodes).forEach(function(ch) {
-            if (ch === mid) { seenMid = true; return; }
-            if (!seenMid) beforeNodes.push(ch); else afterNodes.push(ch);
-          });
-          if (beforeNodes.length) {
-            var spB = parentEl.cloneNode(false);
-            beforeNodes.forEach(function(n) { spB.appendChild(n); });
-            gp.insertBefore(spB, parentEl);
-          }
-          gp.insertBefore(mid, parentEl);
-          if (afterNodes.length) {
-            var spA = parentEl.cloneNode(false);
-            afterNodes.forEach(function(n) { spA.appendChild(n); });
-            gp.insertBefore(spA, parentEl);
-          }
-          gp.removeChild(parentEl);
-        }
-      }
-      touchedNodes.push(mid);
     }
+    touchedNodes.push(mid);
   }
 
   _mergeAdjacentStyleSpans(preview);
@@ -10326,19 +10402,32 @@ function stepSelectionFontSize(delta) {
     r.selectNodeContents(blk);
     usedWholeBlock = true;
   }
-  // Anchor step based on the first text node in the selection so multi-node clicks stay in lockstep
-  var baseFs = '1em';
+  // Compute character-length-weighted dominant font-size across the selection (so 1-char boundary quotes never hijack)
+  var weights = {};
+  var rSC = r.startContainer, rSO = r.startOffset, rEC = r.endContainer, rEO = r.endOffset;
   var baseWalk = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT, {
     acceptNode: function(tn) {
-      if (!tn.nodeValue || !tn.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+      if (!tn.nodeValue || !tn.nodeValue.length) return NodeFilter.FILTER_REJECT;
+      var p = tn.parentElement;
+      if (p && p.closest && p.closest('[data-ui-ignore="1"]')) return NodeFilter.FILTER_REJECT;
       try { return r.intersectsNode(tn) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT; } catch (_e) { return NodeFilter.FILTER_REJECT; }
     }
   });
-  var firstTn = baseWalk.nextNode();
-  if (firstTn) {
-    var st0 = _getInheritedInlineStyle(firstTn, preview);
-    if (st0.fs) baseFs = st0.fs;
+  var wTn;
+  while ((wTn = baseWalk.nextNode())) {
+    var s0 = (wTn === rSC) ? rSO : 0;
+    var e0 = (wTn === rEC) ? rEO : wTn.nodeValue.length;
+    var seg = wTn.nodeValue.slice(s0, e0).trim();
+    if (!seg.length) continue;
+    var st0 = _getInheritedInlineStyle(wTn, preview);
+    var k0 = st0.fs || '1em';
+    weights[k0] = (weights[k0] || 0) + seg.length;
   }
+  var baseFs = '1em', bestW = -1;
+  Object.keys(weights).forEach(function(k) {
+    if (weights[k] > bestW) { bestW = weights[k]; baseFs = k; }
+  });
+
   var curIdx = _INLINE_FS_STEPS.indexOf(baseFs);
   if (curIdx < 0) curIdx = 3;
   var nextIdx = Math.max(0, Math.min(_INLINE_FS_STEPS.length - 1, curIdx + (delta > 0 ? 1 : -1)));
@@ -10348,9 +10437,31 @@ function stepSelectionFontSize(delta) {
     return { color: curColor, fs: targetFs === '1em' ? '' : targetFs };
   });
   if (res.count > 0) {
+    _syncDockFontSizeIndicator(targetFs);
     scheduleArticleAutosave();
     var lbl = _INLINE_FS_LABELS[targetFs] || targetFs;
     __toast((delta < 0 ? '🔽 ' : '🔼 ') + (usedWholeBlock ? '当前段落字号 → ' : '选中文字字号 → ') + lbl, 'success');
+  }
+}
+
+function resetSelectionFontSize() {
+  var preview = document.getElementById('article-editor');
+  if (!preview) return;
+  if (!window._visualEditMode) toggleVisualDirectEdit(null, null, null);
+  var r = _getEffectiveEditorRange();
+  if (!r || r.collapsed) {
+    var blk = _getCurrentSelectionArticleBlock();
+    if (!blk) return;
+    r = document.createRange();
+    r.selectNodeContents(blk);
+  }
+  var res = _styleTextNodesInRange(r, function(curColor) {
+    return { color: curColor, fs: '' };
+  });
+  if (res.count > 0) {
+    _syncDockFontSizeIndicator('1em');
+    scheduleArticleAutosave();
+    __toast('↺ 已恢复选中文字默认字号 (15px)', 'success');
   }
 }
 
