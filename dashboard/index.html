@@ -6050,10 +6050,10 @@ function renderMarkdown(md) {
     s = s.replace(/\*(.+?)\*/g, '<em>$1</em>');
     // inline code `text`
     s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
-    // whitelisted inline style spans <span style="color:#...;font-size:..."> (safe against XSS)
+    // whitelisted inline style spans <span style="color:#...;font-size:..."> (matches both literal " and &quot;, inside-out for nested spans, safe against XSS)
     var _safeRuleRe = /^(?:color:\s*#[0-9a-fA-F]{3,6}|font-size:\s*(?:0\.(?:7[5-9]|8\d|9\d)|1(?:\.[0-3]\d?)?)em|font-size:\s*(?:1[1-9]|2[0-4])(?:\.5)?px)$/i;
-    for (var spPass = 0; spPass < 3; spPass++) {
-      var nxtS = s.replace(/&lt;span\s+style=&quot;([^&]+)&quot;&gt;([\s\S]*?)&lt;\/span&gt;/gi, function(full, rawStyle, inner) {
+    for (var spPass = 0; spPass < 4; spPass++) {
+      var nxtS = s.replace(/&lt;span\s+style=(?:&quot;|"|&#39;|')([^"&'<>]+)(?:&quot;|"|&#39;|')&gt;((?:(?!&lt;span\b)[\s\S])*?)&lt;\/span&gt;/gi, function(full, rawStyle, inner) {
         var rules = String(rawStyle || '').split(';').map(function(x) { return x.trim(); }).filter(Boolean);
         if (!rules.length || !rules.every(function(r) { return _safeRuleRe.test(r); })) return full;
         var cleanStyle = rules.map(function(r) {
@@ -6110,14 +6110,14 @@ function renderMarkdown(md) {
       continue;
     }
 
-    // whole-block indent wrapper <div data-indent="1|2"> ... </div>
-    var indSingleM = trimmed.match(/^&lt;div\s+data-indent=&quot;([12])&quot;&gt;([\s\S]+?)&lt;\/div&gt;$/i);
+    // whole-block indent wrapper <div data-indent="1|2"> ... </div> (matches both literal " from DOM escapeHtml and &quot;)
+    var indSingleM = trimmed.match(/^&lt;div\s+data-indent=(?:&quot;|"|&#39;|')([12])(?:&quot;|"|&#39;|')&gt;([\s\S]+?)&lt;\/div&gt;$/i);
     if (indSingleM) {
       flushList(); flushTable();
       out.push('<p' + _indentAttr(parseInt(indSingleM[1], 10)) + '>' + inlineFormat(indSingleM[2].trim()) + '</p>');
       continue;
     }
-    var indOpenM = trimmed.match(/^&lt;div\s+data-indent=&quot;([12])&quot;&gt;$/i);
+    var indOpenM = trimmed.match(/^&lt;div\s+data-indent=(?:&quot;|"|&#39;|')([12])(?:&quot;|"|&#39;|')&gt;$/i);
     if (indOpenM) {
       flushList(); flushTable();
       currentIndent = parseInt(indOpenM[1], 10);
