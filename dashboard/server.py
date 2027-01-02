@@ -978,6 +978,90 @@ def _ensure_initial_revision(project_id: int, fpath: str) -> None:
         conn.close()
 
 
+def _ensure_block_locks_table(conn):
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS article_block_locks (
+            project_id INTEGER NOT NULL,
+            fingerprint TEXT NOT NULL,
+            lock_state TEXT NOT NULL,
+            updated_at TEXT DEFAULT '',
+            PRIMARY KEY (project_id, fingerprint)
+        )
+        """
+    )
+
+
+def _compute_project_human_locks(project_id: int, current_md: str = "") -> dict:
+    """Compute effective human-locked paragraph fingerprints via chronological Birth-Provenance
+    across article_revisions + explicit per-paragraph overrides in article_block_locks."""
+    from article.article_transform import (
+        is_structural_locked_block,
+        normalize_block_fingerprint,
+        split_markdown_top_blocks,
+    )
+
+    if not project_id:
+        return {"effective_locked": [], "auto_human": [], "manual_locked": [], "manual_unlocked": [], "locked_count": 0, "editable_count": 0}
+
+    conn = _workflow_conn()
+    conn.row_factory = sqlite3.Row
+    try:
+        _ensure_block_locks_table(conn)
+        revs = conn.execute(
+            """SELECT version_num, source_type, model_used, content
+               FROM article_revisions WHERE project_id = ? ORDER BY version_num ASC, id ASC""",
+            (int(project_id),),
+        ).fetchall()
+        lock_rows = conn.execute(
+            "SELECT fingerprint, lock_state FROM article_block_locks WHERE project_id = ?",
+            (int(project_id),),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    origin = {}  # fingerprint -> 'human' | 'ai'
+    for r in revs:
+        src = str(r["source_type"] or "")
+        m_used = str(r["model_used"] or "")
+        if src == "tighten":
+            # Exclude tighten snapshots from birth provenance so rolled-back GPT tightens never pollute baseline
+            continue
+        who = "human" if ((src in ("autosave", "manual")) or (m_used == "human")) else "ai"
+        for blk in split_markdown_top_blocks(r["content"] or ""):
+            if is_structural_locked_block(blk):
+                continue
+            fp = normalize_block_fingerprint(blk)
+            if fp and fp not in origin:
+                origin[fp] = who
+
+    auto_human = {fp for fp, who in origin.items() if who == "human"}
+    manual_locked = {str(r["fingerprint"]) for r in lock_rows if r["lock_state"] == "locked" and r["fingerprint"]}
+    manual_unlocked = {str(r["fingerprint"]) for r in lock_rows if r["lock_state"] == "unlocked" and r["fingerprint"]}
+    effective_locked = (auto_human | manual_locked) - manual_unlocked
+
+    locked_count = 0
+    editable_count = 0
+    if current_md:
+        for blk in split_markdown_top_blocks(current_md):
+            if is_structural_locked_block(blk):
+                continue
+            fp = normalize_block_fingerprint(blk)
+            if fp and fp in effective_locked:
+                locked_count += 1
+            else:
+                editable_count += 1
+
+    return {
+        "effective_locked": sorted(effective_locked),
+        "auto_human": sorted(auto_human),
+        "manual_locked": sorted(manual_locked),
+        "manual_unlocked": sorted(manual_unlocked),
+        "locked_count": locked_count,
+        "editable_count": editable_count,
+    }
+
+
 def _record_article_revision(
     project_id: int,
     content: str,
@@ -3248,6 +3332,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._side_ask_article_section(body)
         elif path == "/api/article-annotations":
             self._mutate_article_annotations(body)
+        elif path == "/api/toggle-block-lock":
+            self._toggle_article_block_lock(body)
         elif path == "/api/apply-annotations":
             self._apply_article_annotations(body)
         elif path == "/api/article-chat-revise":
@@ -3807,7 +3893,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             )
 
             req_model = (body.get("model") or "").strip()
-            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
+            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gemini-4-neon", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
             api_key, api_base = resolve_gateway_credentials(model)
             if not api_key:
                 self._json({"ok": False, "error": "写作模型密钥未配置"})
@@ -3842,6 +3928,95 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._json({"ok": True, "polished": polished, "model": model})
         except Exception as e:
             self._json({"ok": False, "error": _safe_err(e)})
+
+    def _get_article_human_locks(self, project_id_raw, article_file_raw=None):
+        """Return effective locked paragraph fingerprints and counts for the active article."""
+        try:
+            pid = int(project_id_raw or 0)
+        except Exception:
+            pid = 0
+        if not pid:
+            self._json({"ok": True, "locked_fingerprints": [], "locked_count": 0, "editable_count": 0})
+            return
+
+        cur_body = ""
+        article_file = (article_file_raw or "").strip()
+        if not article_file:
+            row = _get_project(pid)
+            if row:
+                article_file = (row.get("article_file") or "").strip()
+        if article_file:
+            fpath = article_file if os.path.isabs(article_file) else os.path.join(CE_ROOT, article_file)
+            fpath = os.path.realpath(fpath)
+            if _is_safe_detail_path(fpath) and os.path.isfile(fpath):
+                try:
+                    raw = open(fpath, "r", encoding="utf-8").read()
+                    _, cur_body = _split_front_matter_raw(raw)
+                except Exception:
+                    cur_body = ""
+
+        info = _compute_project_human_locks(pid, cur_body)
+        self._json({
+            "ok": True,
+            "project_id": pid,
+            "locked_fingerprints": info["effective_locked"],
+            "locked_count": info["locked_count"],
+            "editable_count": info["editable_count"],
+        })
+
+    def _toggle_article_block_lock(self, body):
+        """Explicitly lock or unlock a single paragraph so the user has manual override over AI tightening."""
+        from article.article_transform import normalize_block_fingerprint
+
+        try:
+            pid = int(body.get("project_id") or 0)
+        except Exception:
+            pid = 0
+        block_md = (body.get("block_md") or "").strip()
+        locked = bool(body.get("locked", True))
+        article_file = (body.get("file") or "").strip()
+        if not pid or not block_md:
+            self._json({"ok": False, "error": "project_id and block_md required"})
+            return
+
+        fp = normalize_block_fingerprint(block_md)
+        if not fp:
+            self._json({"ok": False, "error": "该段落无可锁定文本"})
+            return
+
+        now = datetime.now().isoformat()
+        state = "locked" if locked else "unlocked"
+        conn = _workflow_conn()
+        try:
+            _ensure_block_locks_table(conn)
+            conn.execute(
+                """INSERT INTO article_block_locks (project_id, fingerprint, lock_state, updated_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(project_id, fingerprint) DO UPDATE SET lock_state=excluded.lock_state, updated_at=excluded.updated_at""",
+                (pid, fp, state, now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        cur_body = ""
+        if article_file:
+            fpath = article_file if os.path.isabs(article_file) else os.path.join(CE_ROOT, article_file)
+            fpath = os.path.realpath(fpath)
+            if _is_safe_detail_path(fpath) and os.path.isfile(fpath):
+                try:
+                    _, cur_body = _split_front_matter_raw(open(fpath, "r", encoding="utf-8").read())
+                except Exception:
+                    cur_body = ""
+        info = _compute_project_human_locks(pid, cur_body)
+        self._json({
+            "ok": True,
+            "fingerprint": fp,
+            "locked": locked,
+            "locked_fingerprints": info["effective_locked"],
+            "locked_count": info["locked_count"],
+            "editable_count": info["editable_count"],
+        })
 
     def _ensure_annotations_table(self, conn):
         conn.execute(
@@ -4030,7 +4205,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             )
 
             req_model = (body.get("model") or "").strip()
-            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
+            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gemini-4-neon", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
             api_key, api_base = resolve_gateway_credentials(model)
             if not api_key:
                 self._json({"ok": False, "error": "写作模型密钥未配置"})
@@ -4158,7 +4333,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             )
 
             req_model = (body.get("model") or "").strip()
-            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
+            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gemini-4-neon", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
             api_key, api_base = resolve_gateway_credentials(model)
             if not api_key:
                 self._json({"ok": False, "error": "写作模型密钥未配置"})
@@ -4354,7 +4529,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             )
 
             default_m = (GW_MODEL_WRITER or GW_MODEL_BULK or "claude-sonnet-5") if web_evidence else (GW_MODEL_BULK or "claude-sonnet-5")
-            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gpt-6.2-sol") else default_m
+            model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gemini-4-neon", "gpt-6.2-sol") else default_m
             api_key, api_base = resolve_gateway_credentials(model)
             if not api_key:
                 self._json({"ok": False, "error": "写作模型密钥未配置"})
@@ -4366,9 +4541,22 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 else ""
             )
 
+            # Compute human-edited locked blocks so batch annotations never disturb un-annotated human edits
+            locked_guard_block = ""
+            try:
+                linfo = _compute_project_human_locks(project_id, cur_body)
+                if linfo.get("locked_count", 0) > 0:
+                    locked_guard_block = (
+                        f"\n（注：本文共有 {linfo['locked_count']} 段为主创亲手改顺的锁定段落，"
+                        "凡未挂批注的亲改段落严禁改动一字一标点！）\n"
+                    )
+            except Exception:
+                locked_guard_block = ""
+
             prompt = (
                 "你是《蔚满漫行记》专栏主笔。老板通篇审阅完下面这篇文章，在具体段落挂了若干条精准批注。"
-                "请你**严格按每一条批注逐一落实修改，且绝对不要乱改未被批注的其他段落**。\n\n"
+                "请你**严格按每一条批注逐一落实修改，且绝对不要乱改未被批注的其他段落**。"
+                + locked_guard_block + "\n\n"
                 "【老板全部待处理批注】：\n" + "\n\n".join(ann_lines) + evidence_block + "\n\n"
                 "【当前全文 Markdown】：\n" + cur_body + "\n\n"
                 "铁律：\n"
@@ -4490,7 +4678,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                         hist_lines.append(f"- v{hr['version_num']} 用户指令：{hr['user_instruction']}\n  执行摘要：{hr['change_summary']}")
                 hist_str = "\n".join(hist_lines) if hist_lines else "（当前为第一轮对话修改）"
 
-                model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
+                model = req_model if req_model in ("claude-opus-5-5", "claude-sonnet-5", "gemini-4-neon", "gpt-6.2-sol") else (GW_MODEL_BULK or "claude-sonnet-5")
                 api_key, api_base = resolve_gateway_credentials(model)
                 if not api_key:
                     raise RuntimeError("写作模型密钥未配置")
@@ -4640,7 +4828,12 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 fm_block, cur_body = _split_front_matter_raw(raw_disk)
 
                 if mode == "tighten":
-                    res = tighten_article_wording(cur_body, model=req_model)
+                    locks_info = _compute_project_human_locks(project_id, cur_body)
+                    res = tighten_article_wording(
+                        cur_body,
+                        model=req_model,
+                        locked_fingerprints=set(locks_info.get("effective_locked") or set()),
+                    )
                 else:
                     res = rewrite_as_short_commentary(cur_body, model=req_model)
 
@@ -4785,6 +4978,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                         "old_words": old_words,
                         "new_words": new_words,
                         "saved_words": res.get("saved_words", old_words - new_words),
+                        "locked_human_count": int(res.get("locked_human_count", 0) or 0),
+                        "editable_ai_count": int(res.get("editable_ai_count", 0) or 0),
                         "change_summary": change_summary,
                         "model": used_model,
                     }
@@ -6882,6 +7077,12 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._get_article_annotations(pid)
             return
 
+        if path == "/api/article-human-locks":
+            pid = params.get("project_id", [None])[0]
+            fpath_q = params.get("file", [None])[0]
+            self._get_article_human_locks(pid, fpath_q)
+            return
+
         if path == "/api/article-detail":
             fpath = params.get("file", [None])[0]
             # 收紧：仅允许落在 content-data/articles 子目录、且非危险扩展名
@@ -7032,7 +7233,7 @@ def _get_app_build_info():
         except Exception:
             meta = {}
 
-    ver = str(meta.get("version") or "v2.12")
+    ver = str(meta.get("version") or "v2.13")
     commit = str(meta.get("commit") or build_hash[:7])
     dep_str = str(meta.get("deployed_at") or deployed_at)
     note = str(meta.get("note") or "")

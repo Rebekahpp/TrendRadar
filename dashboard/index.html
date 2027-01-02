@@ -1126,6 +1126,7 @@ button { font-family: inherit; }
 .md-rendered .md-img-tools button:hover { background:rgba(255,255,255,0.25); }
 .md-rendered .md-img-tools button.md-img-del:hover { background:rgba(239,68,68,0.85); color:#fff; }
 .md-rendered .md-image-placeholder { background:#f0f4ff; border:1px dashed #93c5fd; border-radius:8px; padding:12px 16px; margin:0.8em 0; color:#3b82f6; font-size:0.85em; text-align:center; }
+.md-rendered [data-human-locked="1"] { border-left:2.5px solid rgba(16,185,129,0.42); padding-left:10px; border-radius:2px; }
 @media(max-width:768px) {
   .md-rendered h1 { font-size:1.3em; }
   .md-rendered h2 { font-size:1.15em; }
@@ -4988,7 +4989,8 @@ async function _loadStageContentForProject(container, pid, stage) {
           '</select>' +
           '<span id="metric-trim-advice" style="font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:#ecfdf5;color:#065f46">—</span>' +
           '<span style="color:#cbd5e1">|</span>' +
-          '<button id="btn-tighten-words" type="button" onclick="runArticleTransform(\'tighten\', false)" title="保留 100% 章节框架、表格、配图、数据与每段原意，只拧干废话水词精简 15%～25%，存为新版本可随时回滚" style="border:1px solid #0d9488;background:#f0fdfa;color:#0f766e;border-radius:6px;padding:2px 9px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap">✂️ 精炼用字</button>' +
+          '<span id="human-lock-count-badge" style="display:none;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;white-space:nowrap" title="绿色左竖线段落为你亲手改顺的锁定段落：点击「精炼用字」将由 Gemini Neon 仅精炼未手改的 AI 段落，后台代码级物理隔离，绝不改坏你的亲改文字">🔒 已护 0 段亲改</span>' +
+          '<button id="btn-tighten-words" type="button" onclick="runArticleTransform(\'tighten\', false)" title="由 Gemini 4 Neon 执行无损精炼：后台物理锁死你亲手改顺的段落一字不动，仅精炼未手改的 AI 段落并保留全部标题/表格/配图/引用，存为新版本可随时回滚" style="border:1px solid #0d9488;background:#f0fdfa;color:#0f766e;border-radius:6px;padding:2px 9px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap">✂️ 精炼用字</button>' +
           '<button id="btn-rewrite-short" type="button" onclick="openShortCommentaryModal()" title="换体裁：重构为 800～1,500 字锋利评论式短评（可选另存独立新稿，原长文不动）" style="border:1px solid #d97706;background:#fffbeb;color:#b45309;border-radius:6px;padding:2px 9px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap">⚡ 改写短评</button>' +
         '</div>' +
         '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
@@ -5045,7 +5047,8 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
         '<input id="polish-instruction-input" value="消除生硬拼接感，像饭桌闲聊顺嘴带出来一样自然，与上下段过渡丝滑" placeholder="输入你的润色指令..." style="flex:1;min-width:220px;padding:7px 10px;border:1px solid #c4b5fd;border-radius:7px;font-size:12.5px;background:#fff">' +
         '<select id="polish-model-select" style="padding:7px 8px;border:1px solid #c4b5fd;border-radius:7px;font-size:12px;background:#fff">' +
-        '<option value="claude-sonnet-5" selected>Sonnet 5（快·极省钱）</option>' +
+        '<option value="gemini-4-neon" selected>Gemini 4 Neon（文风精炼强推）</option>' +
+        '<option value="claude-sonnet-5">Sonnet 5（快·极省钱）</option>' +
         '<option value="claude-opus-5-5">Opus 5.5（深度精雕）</option></select>' +
         '<button id="btn-run-polish" class="btn btn-primary" style="font-size:12px;padding:7px 14px;background:#7c3aed;border-color:#7c3aed;white-space:nowrap" onclick="runSectionPolish()">✨ 重写此段</button></div>' +
         '<div id="polish-result-box" style="display:none;margin-top:10px;padding:12px;background:#fff;border:1px solid #a7f3d0;border-radius:8px">' +
@@ -5064,6 +5067,7 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button type="button" onclick="polishHoveredBlock(event)" style="border:none;background:#f5f3ff;color:#6d28d9;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer" title="就地弹出 AI 润色替换此段">✨ 润色</button>' +
         '<button type="button" onclick="quoteHoveredBlockToCoEdit(event)" style="border:none;background:#f8fafc;color:#475569;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer" title="将此段引用到右侧共创框提修改意见">💬 引用</button>' +
         '<button type="button" onclick="openSideAskForHoveredBlock(event)" style="border:none;background:#e0f2fe;color:#0369a1;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;cursor:pointer" title="Side Ask 段落即时问答/拷问逻辑：在小浮框直接回答；若确有逻辑漏洞直接坦诚承认并自动就地热改">❓ 问这段</button>' +
+        '<button id="btn-pill-lock" type="button" onclick="toggleHoveredBlockLock(event)" style="border:none;background:#ecfdf5;color:#047857;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;cursor:pointer" title="锁定后 AI 全文精炼绝不改动此段；点击可自由切换锁定/解锁">🔒 已锁保护</button>' +
         '</div>';
       // 段落批注集中处理吸顶条（有待处理批注时自动出现）
       stageHtml += '<div id="annotations-batch-bar" style="display:none;position:sticky;top:0;z-index:30;padding:10px 18px;background:linear-gradient(90deg,#fffbeb,#fef3c7);border-bottom:1px solid #fcd34d;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">' +
@@ -5115,7 +5119,7 @@ async function _loadStageContentForProject(container, pid, stage) {
       stageHtml += renderMarkdown(_articleContent);
       stageHtml += '</div></div></div>';
       var _initEditSec = Number(proj.edit_seconds || 0) || 0;
-      setTimeout(function() { applySavedTypoPrefs(); checkLocalUnsavedDraftRecovery(); initArticleStatusAndTimer(pid, _initEditSec, _articleContent); loadArticleAnnotations(pid); }, 30);
+      setTimeout(function() { applySavedTypoPrefs(); checkLocalUnsavedDraftRecovery(); initArticleStatusAndTimer(pid, _initEditSec, _articleContent); loadArticleAnnotations(pid); loadArticleHumanLocks(pid, proj.article_file); }, 30);
 
       // === 右栏：随手编辑条 + 元数据 + 八维审核结果 + 多轮共创 + 操作（独立 sticky 常驻右侧） ===
       stageHtml += '<div id="article-right-inspector" class="article-right-sticky" style="display:' + (_focusReader ? 'none' : 'flex') + '">';
@@ -10209,6 +10213,25 @@ function handleArticleBlockHover(e) {
   if (!blk) return;
   window._hoveredArticleBlock = blk;
 
+  // Sync lock button state for this hovered block
+  var lockBtn = document.getElementById('btn-pill-lock');
+  if (lockBtn) {
+    var bTag = (blk.tagName || '').toUpperCase();
+    var isStruct = /^H[1-6]$/.test(bTag) || bTag === 'TABLE' || bTag === 'HR' || (blk.classList && (blk.classList.contains('md-table-wrap') || blk.classList.contains('md-img-wrap')));
+    if (isStruct) {
+      lockBtn.style.display = 'none';
+    } else {
+      lockBtn.style.display = '';
+      var isLocked = _isDomBlockHumanLocked(blk);
+      lockBtn.textContent = isLocked ? '🔒 已锁保护' : '🔓 锁住不改';
+      lockBtn.style.background = isLocked ? '#ecfdf5' : '#f1f5f9';
+      lockBtn.style.color = isLocked ? '#047857' : '#475569';
+      lockBtn.title = isLocked
+        ? '此段已物理锁死，AI 精炼绝不改动一字；点击可临时解锁允许 Gemini Neon 精炼'
+        : '此段为未手改 AI 原文（精炼时会由 Gemini Neon 精简）；点击可手动锁死保护';
+    }
+  }
+
   var shellRect = shellEl.getBoundingClientRect();
   var blkRect = blk.getBoundingClientRect();
   // 上浮到段落上方留白处（-26px），完全不遮挡段落第一行末尾的文字
@@ -10305,6 +10328,115 @@ function polishHoveredBlock(e) {
   srcBox.value = blkMd;
   if (resWrap) resWrap.style.display = 'none';
   modal.style.display = 'flex';
+}
+
+// ================================================================
+// 🔒 亲改段落物理锁（Birth-Provenance 自动保护 + 悬停手动锁定/解锁）
+// ================================================================
+window._lockedBlockFingerprints = new Set();
+
+function _normLockFingerprint(mdText) {
+  return String(mdText || '')
+    .replace(/\[\[\d+\]\]\([^)]+\)/g, '')
+    .replace(/[*_`>\s]+/g, '');
+}
+
+function _isDomBlockHumanLocked(blk) {
+  if (!blk || !window._lockedBlockFingerprints || !window._lockedBlockFingerprints.size) return false;
+  var fp = _normLockFingerprint(_blockToMarkdownSingle(blk));
+  if (fp && window._lockedBlockFingerprints.has(fp)) return true;
+  // For <li> hovered inside a <ul>/<ol>, also check the parent list block fingerprint
+  if (blk.tagName && blk.tagName.toUpperCase() === 'LI' && blk.parentElement) {
+    var pfp = _normLockFingerprint(_blockToMarkdownSingle(blk.parentElement));
+    if (pfp && window._lockedBlockFingerprints.has(pfp)) return true;
+  }
+  return false;
+}
+
+function _applyHumanLockMarkersDom() {
+  var editorEl = document.getElementById('article-editor');
+  if (!editorEl) return;
+  var lockedHits = 0;
+  Array.prototype.forEach.call(editorEl.children, function(el) {
+    if (!el || el.nodeType !== 1) return;
+    if (el.getAttribute('data-ui-ignore') === '1') return;
+    var tag = (el.tagName || '').toUpperCase();
+    if (/^H[1-6]$/.test(tag) || tag === 'HR' || tag === 'TABLE' || tag === 'PRE' ||
+        (el.classList && (el.classList.contains('md-table-wrap') || el.classList.contains('md-img-wrap') || el.classList.contains('md-image-placeholder')))) {
+      el.removeAttribute('data-human-locked');
+      return;
+    }
+    var fp = _normLockFingerprint(_blockToMarkdownSingle(el));
+    if (fp && window._lockedBlockFingerprints && window._lockedBlockFingerprints.has(fp)) {
+      el.setAttribute('data-human-locked', '1');
+      lockedHits++;
+    } else {
+      el.removeAttribute('data-human-locked');
+    }
+  });
+  var badge = document.getElementById('human-lock-count-badge');
+  if (badge) {
+    if (lockedHits > 0) {
+      badge.style.display = 'inline-block';
+      badge.textContent = '🔒 已护 ' + lockedHits + ' 段亲改';
+    } else {
+      badge.style.display = 'none';
+    }
+  }
+}
+
+async function loadArticleHumanLocks(pid, articleFile) {
+  pid = pid || window._currentEditPid || window._editTimerPid;
+  articleFile = articleFile || window._currentEditFile || '';
+  if (!pid) return;
+  try {
+    var url = '/api/article-human-locks?project_id=' + encodeURIComponent(pid) +
+      (articleFile ? ('&file=' + encodeURIComponent(articleFile)) : '') + '&_t=' + Date.now();
+    var resp = await fetch(url, { cache: 'no-store' });
+    var d = (typeof _parseApiJson === 'function') ? await _parseApiJson(resp) : await resp.json();
+    if (d && d.ok && Array.isArray(d.locked_fingerprints)) {
+      window._lockedBlockFingerprints = new Set(d.locked_fingerprints);
+      _applyHumanLockMarkersDom();
+    }
+  } catch (_e) {}
+}
+
+async function toggleHoveredBlockLock(e) {
+  if (e) e.stopPropagation();
+  var blk = window._hoveredArticleBlock;
+  var pid = window._currentEditPid || window._editTimerPid;
+  if (!blk || !pid) return;
+  // Lock whole UL/OL when hovering an LI so block-level splice matches cleanly
+  var targetBlk = (blk.tagName && blk.tagName.toUpperCase() === 'LI' && blk.parentElement) ? blk.parentElement : blk;
+  var blkMd = _blockToMarkdownSingle(targetBlk);
+  if (!blkMd) return;
+  var curLocked = _isDomBlockHumanLocked(targetBlk);
+  var nextLocked = !curLocked;
+  try {
+    var resp = await fetch('/api/toggle-block-lock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project_id: pid,
+        file: window._currentEditFile || '',
+        block_md: blkMd,
+        locked: nextLocked
+      })
+    });
+    var d = (typeof _parseApiJson === 'function') ? await _parseApiJson(resp) : await resp.json();
+    if (!d || !d.ok) throw new Error((d && d.error) || '切换锁定失败');
+    window._lockedBlockFingerprints = new Set(d.locked_fingerprints || []);
+    _applyHumanLockMarkersDom();
+    var lockBtn = document.getElementById('btn-pill-lock');
+    if (lockBtn) {
+      lockBtn.textContent = nextLocked ? '🔒 已锁保护' : '🔓 锁住不改';
+      lockBtn.style.background = nextLocked ? '#ecfdf5' : '#f1f5f9';
+      lockBtn.style.color = nextLocked ? '#047857' : '#475569';
+    }
+    __toast(nextLocked ? '🔒 已锁定该段：Gemini Neon 精炼时绝不改动一字' : '🔓 已解锁该段：允许 Gemini Neon 在全文精炼时润色精简', 'success');
+  } catch (err) {
+    __toast('❌ 切换段落锁失败：' + (err.message || err), 'error');
+  }
 }
 
 // ================================================================
@@ -11363,7 +11495,10 @@ async function _flushSilentAutosave(mdContent) {
       var statusEl = document.getElementById('article-editor-status');
       if (ind) { ind.textContent = '☁️ 已自动保存 ' + nowStr; ind.style.color = '#86efac'; }
       if (statusEl) statusEl.innerHTML = '☁️ <strong style="color:#059669">已实时自动保存（' + nowStr + ' · ' + (d.word_count || mdContent.length) + ' 字）</strong>，继续直接改即可';
-      if (window._currentEditPid) loadArticleVersions(window._currentEditPid, window._currentEditFile);
+      if (window._currentEditPid) {
+        loadArticleVersions(window._currentEditPid, window._currentEditFile);
+        if (typeof loadArticleHumanLocks === 'function') loadArticleHumanLocks(window._currentEditPid, window._currentEditFile);
+      }
     }
   } catch (err) {
     var ind2 = document.getElementById('autosave-live-indicator');
@@ -12086,8 +12221,8 @@ async function runArticleTransform(mode, saveAsNew) {
   if (activeBtn) activeBtn.textContent = mode === 'tighten' ? '⏳ 精炼用字中…' : '⏳ 改写短评中…';
   if (statusEl) {
     statusEl.innerHTML = mode === 'tighten'
-      ? '✂️ <strong style="color:#0f766e">正在逐句无损精炼用字</strong>（保留全部章节框架、表格、配图与每段原意，约 20–45 秒）…'
-      : '⚡ <strong style="color:#b45309">正在重构为 800–1,500 字评论式短评</strong>（' + (saveAsNew ? '另存为独立新稿，原长文不动' : '存为本文新版本可随时回滚') + '，约 15–35 秒）…';
+      ? '✂️ <strong style="color:#0f766e">Gemini Neon 正在精炼未锁定的 AI 段落</strong>（🔒 已物理锁死你亲手改顺的段落一字不动，保留全部标题、表格与配图，约 15–35 秒）…'
+      : '⚡ <strong style="color:#b45309">Gemini Neon 正在重构为 800–1,500 字评论式短评</strong>（' + (saveAsNew ? '另存为独立新稿，原长文不动' : '存为本文新版本可随时回滚') + '，约 15–35 秒）…';
   }
 
   try {
@@ -12165,6 +12300,7 @@ async function runArticleTransform(mode, saveAsNew) {
             }
             if (typeof updateArticleLiveMetrics === 'function') updateArticleLiveMetrics(rawBody);
             if (typeof loadArticleVersions === 'function') loadArticleVersions(pid, articleFile);
+            if (typeof loadArticleHumanLocks === 'function') loadArticleHumanLocks(pid, articleFile);
             if (statusEl) {
               statusEl.innerHTML = '✅ <strong style="color:#059669">已生成 v' + (job.version_num || '') + '：' + _escFw(job.change_summary || '改写完成') + '</strong>（右侧版本区可随时一键回滚）';
             }
