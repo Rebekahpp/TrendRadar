@@ -1127,6 +1127,9 @@ button { font-family: inherit; }
 .md-rendered .md-img-tools button.md-img-del:hover { background:rgba(239,68,68,0.85); color:#fff; }
 .md-rendered .md-image-placeholder { background:#f0f4ff; border:1px dashed #93c5fd; border-radius:8px; padding:12px 16px; margin:0.8em 0; color:#3b82f6; font-size:0.85em; text-align:center; }
 .md-rendered [data-human-locked="1"] { border-left:2.5px solid rgba(16,185,129,0.42); padding-left:10px; border-radius:2px; }
+.md-rendered [data-indent="1"] { margin-left:1.85em !important; }
+.md-rendered [data-indent="2"] { margin-left:3.5em !important; }
+.md-rendered span[style*="color"] strong, .md-rendered span[style*="color"] b { color:inherit; }
 @media(max-width:768px) {
   .md-rendered h1 { font-size:1.3em; }
   .md-rendered h2 { font-size:1.15em; }
@@ -5085,15 +5088,27 @@ async function _loadStageContentForProject(container, pid, stage) {
         '<button id="btn-dock-quote" type="button" onmousedown="event.preventDefault();setCurrentBlockTag(\'BLOCKQUOTE\')" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap" title="将光标所在行设为引用块 (>)">❝ 引用</button>' +
         '<button id="btn-dock-ul" type="button" onmousedown="event.preventDefault();toggleListBlock(\'UL\')" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="将光标所在行或选中的多段转为圆点列表（再点取消）">• 列表</button>' +
         '<button id="btn-dock-ol" type="button" onmousedown="event.preventDefault();toggleListBlock(\'OL\')" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="将光标所在行或选中的多段转为编号列表（再点取消）">1. 编号</button>' +
+        '<button id="btn-dock-indent" type="button" onmousedown="event.preventDefault();stepSelectionIndent(1)" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="将选中段落/列表整行向右缩进（支持多段与列表一起缩进，快捷键 Tab）">⇥ 缩进</button>' +
+        '<button id="btn-dock-outdent" type="button" onmousedown="event.preventDefault();stepSelectionIndent(-1)" style="border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#cbd5e1;border-radius:6px;padding:3px 6px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="减少整段/列表缩进（快捷键 Shift+Tab）">⇤</button>' +
         '<button type="button" onmousedown="event.preventDefault();document.execCommand(\'bold\');scheduleArticleAutosave()" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.1);color:#fff;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap" title="选中文字加粗 (⌘B)">B 加粗</button>' +
+        '<button id="btn-dock-color" type="button" onmousedown="event.preventDefault();toggleTextColorPopover(event)" style="border:1px solid rgba(196,181,253,0.48);background:rgba(124,58,237,0.22);color:#ede9fe;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:4px" title="设置选中文字（或当前段落）颜色，含学术雅紫与引文冷灰，推公众号原样保留">🎨 字色<span id="dock-color-dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#a78bfa;border:1px solid rgba(255,255,255,0.65)"></span></button>' +
         '<button id="btn-dock-img" type="button" onmousedown="event.preventDefault();triggerInlineImagePicker()" style="border:1px solid rgba(167,243,208,0.48);background:rgba(16,185,129,0.18);color:#a7f3d0;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="在当前光标位置插入图片（也支持直接 ⌘V 粘贴截图或拖拽图片到正文）">🖼️ 插图</button>' +
         '<input id="inline-editor-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple style="display:none" onchange="handleInlineImageFileSelect(this)">' +
-        '<button id="btn-format-painter" type="button" onmousedown="event.preventDefault();activateFormatPainter(false)" ondblclick="event.preventDefault();activateFormatPainter(true)" style="border:1px solid rgba(253,230,138,0.45);background:rgba(251,191,36,0.14);color:#fde68a;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="真正格式刷：先点源标题/段落，点一下格式刷（双击连续刷），再点目标段落即可刷成相同标题或加粗格式">🖌️ 格式刷</button>' +
-        '<button type="button" onmousedown="event.preventDefault();cleanBlockOrSelectionFormat()" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#cbd5e1;border-radius:6px;padding:3px 6px;font-size:11.5px;cursor:pointer" title="清除粘贴带入的杂乱字号/背景样式">🧹</button>' +
-        '<button type="button" onclick="stepTypoSize(-1)" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11px;cursor:pointer" title="调小字号">A-</button>' +
-        '<button type="button" onclick="stepTypoSize(1)" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11px;cursor:pointer" title="调大字号">A+</button>' +
+        '<button id="btn-format-painter" type="button" onmousedown="event.preventDefault();activateFormatPainter(false)" ondblclick="event.preventDefault();activateFormatPainter(true)" style="border:1px solid rgba(253,230,138,0.45);background:rgba(251,191,36,0.14);color:#fde68a;border-radius:6px;padding:3px 8px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap" title="格式刷：选中文字点格式刷可刷字色/字号/加粗；光标在段内点格式刷可刷标题/缩进/整段格式（双击连续刷）">🖌️ 格式刷</button>' +
+        '<button type="button" onmousedown="event.preventDefault();cleanBlockOrSelectionFormat()" style="border:1px solid rgba(255,255,255,0.2);background:transparent;color:#cbd5e1;border-radius:6px;padding:3px 6px;font-size:11.5px;cursor:pointer" title="清除选中文字的颜色/字号，或恢复当前段落默认样式与缩进">🧹</button>' +
+        '<button type="button" onmousedown="event.preventDefault();stepSelectionFontSize(-1)" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11px;font-weight:700;cursor:pointer" title="调小选中文字（或当前段落）字号；调全局阅读视野请用右上角 A-/A+">A-</button>' +
+        '<button type="button" onmousedown="event.preventDefault();stepSelectionFontSize(1)" style="border:1px solid rgba(255,255,255,0.25);background:rgba(255,255,255,0.08);color:#e2e8f0;border-radius:6px;padding:3px 7px;font-size:11px;font-weight:700;cursor:pointer" title="调大选中文字（或当前段落）字号；调全局阅读视野请用右上角 A-/A+">A+</button>' +
         '<button type="button" onclick="cancelVisualDirectEdit()" style="border:1px solid rgba(255,255,255,0.25);background:transparent;color:#cbd5e1;border-radius:999px;padding:4px 10px;font-size:11.5px;cursor:pointer;white-space:nowrap" title="撤销本次打开编辑后的改动">↩ 撤销本次</button>' +
         '<button id="btn-floating-save" type="button" onclick="saveArticleMdEdit()" style="border:none;background:#10b981;color:#fff;border-radius:999px;padding:5px 14px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;box-shadow:0 2px 10px rgba(16,185,129,0.45)">✓ 完成并收起 (⌘S)</button>' +
+        '</div>';
+      stageHtml += '<div id="dock-color-popover" style="display:none;position:fixed;z-index:975;background:rgba(15,23,42,0.97);border:1px solid rgba(148,163,184,0.38);border-radius:12px;padding:8px 10px;box-shadow:0 12px 30px rgba(15,23,42,0.42);align-items:center;gap:6px;flex-wrap:wrap;backdrop-filter:blur(10px)">' +
+        '<button type="button" onmousedown="event.preventDefault();applySelectionTextColor(\'\')" style="border:1px solid rgba(255,255,255,0.24);background:rgba(255,255,255,0.1);color:#f8fafc;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap" title="恢复默认正文黑色">↺ 默认黑</button>' +
+        '<button type="button" onmousedown="event.preventDefault();applySelectionTextColor(\'#7c3aed\')" style="border:1px solid rgba(196,181,253,0.65);background:#7c3aed;color:#fff;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap" title="学术雅紫（重点金句推荐）">学术雅紫</button>' +
+        '<button type="button" onmousedown="event.preventDefault();applySelectionTextColor(\'#2563eb\')" style="border:1px solid rgba(147,197,253,0.6);background:#2563eb;color:#fff;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap" title="深邃靛蓝">深邃靛蓝</button>' +
+        '<button type="button" onmousedown="event.preventDefault();applySelectionTextColor(\'#0f766e\')" style="border:1px solid rgba(153,246,228,0.55);background:#0f766e;color:#fff;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap" title="青黛墨绿">青黛墨绿</button>' +
+        '<button type="button" onmousedown="event.preventDefault();applySelectionTextColor(\'#b45309\')" style="border:1px solid rgba(253,230,138,0.55);background:#b45309;color:#fff;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap" title="琥珀暖棕">琥珀暖棕</button>' +
+        '<button type="button" onmousedown="event.preventDefault();applySelectionTextColor(\'#64748b\')" style="border:1px solid rgba(203,213,225,0.55);background:#64748b;color:#fff;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap" title="引文冷灰（适合引用摘录与注释）">引文冷灰</button>' +
+        '<label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#cbd5e1;cursor:pointer;padding-left:2px" title="自选任意颜色">自定义<input id="dock-custom-color" type="color" value="#7c3aed" oninput="applySelectionTextColor(this.value, true)" style="width:22px;height:22px;border:none;background:transparent;padding:0;cursor:pointer"></label>' +
         '</div>';
       stageHtml += '<div id="inline-polish-modal" style="display:none;position:fixed;inset:0;z-index:980;background:rgba(15,23,42,0.38);align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)this.style.display=\'none\'">' +
         '<div style="background:#fff;border-radius:14px;max-width:640px;width:100%;padding:18px 20px;box-shadow:0 20px 50px rgba(15,23,42,0.25);border:1px solid #ddd6fe">' +
@@ -5967,11 +5982,17 @@ function renderMarkdown(md) {
   var inCodeBlock = false, codeLines = [];
   var inTable = false, tableLines = [];
   var inList = false, listType = '', listLines = [];
+  var currentIndent = 0;
+
+  function _indentAttr(lvl) {
+    var lv = lvl != null ? lvl : currentIndent;
+    return (lv === 1 || lv === 2) ? (' data-indent="' + lv + '"') : '';
+  }
 
   function flushList() {
     if (!inList) return;
     var tag = listType === 'ol' ? 'ol' : 'ul';
-    out.push('<' + tag + '>' + listLines.join('') + '</' + tag + '>');
+    out.push('<' + tag + _indentAttr() + '>' + listLines.join('') + '</' + tag + '>');
     inList = false; listLines = [];
   }
   function flushTable() {
@@ -6026,6 +6047,21 @@ function renderMarkdown(md) {
     s = s.replace(/\*(.+?)\*/g, '<em>$1</em>');
     // inline code `text`
     s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+    // whitelisted inline style spans <span style="color:#...;font-size:..."> (safe against XSS)
+    var _safeRuleRe = /^(?:color:\s*#[0-9a-fA-F]{3,6}|font-size:\s*(?:0\.(?:7[5-9]|8\d|9\d)|1(?:\.[0-3]\d?)?)em|font-size:\s*(?:1[1-9]|2[0-4])(?:\.5)?px)$/i;
+    for (var spPass = 0; spPass < 3; spPass++) {
+      var nxtS = s.replace(/&lt;span\s+style=&quot;([^&]+)&quot;&gt;([\s\S]*?)&lt;\/span&gt;/gi, function(full, rawStyle, inner) {
+        var rules = String(rawStyle || '').split(';').map(function(x) { return x.trim(); }).filter(Boolean);
+        if (!rules.length || !rules.every(function(r) { return _safeRuleRe.test(r); })) return full;
+        var cleanStyle = rules.map(function(r) {
+          var idx = r.indexOf(':');
+          return r.slice(0, idx).trim().toLowerCase() + ':' + r.slice(idx + 1).trim().toLowerCase();
+        }).join(';');
+        return '<span class="md-inline-style" style="' + cleanStyle + '">' + inner + '</span>';
+      });
+      if (nxtS === s) break;
+      s = nxtS;
+    }
     return s;
   }
 
@@ -6071,12 +6107,31 @@ function renderMarkdown(md) {
       continue;
     }
 
+    // whole-block indent wrapper <div data-indent="1|2"> ... </div>
+    var indSingleM = trimmed.match(/^&lt;div\s+data-indent=&quot;([12])&quot;&gt;([\s\S]+?)&lt;\/div&gt;$/i);
+    if (indSingleM) {
+      flushList(); flushTable();
+      out.push('<p' + _indentAttr(parseInt(indSingleM[1], 10)) + '>' + inlineFormat(indSingleM[2].trim()) + '</p>');
+      continue;
+    }
+    var indOpenM = trimmed.match(/^&lt;div\s+data-indent=&quot;([12])&quot;&gt;$/i);
+    if (indOpenM) {
+      flushList(); flushTable();
+      currentIndent = parseInt(indOpenM[1], 10);
+      continue;
+    }
+    if (/^&lt;\/div&gt;$/i.test(trimmed) && currentIndent > 0) {
+      flushList(); flushTable();
+      currentIndent = 0;
+      continue;
+    }
+
     // headings
     var hm = trimmed.match(/^(#{1,4})\s+(.+)/);
     if (hm) {
       flushList();
       var level = hm[1].length;
-      out.push('<h' + level + '>' + inlineFormat(hm[2]) + '</h' + level + '>');
+      out.push('<h' + level + _indentAttr() + '>' + inlineFormat(hm[2]) + '</h' + level + '>');
       continue;
     }
 
@@ -6084,7 +6139,7 @@ function renderMarkdown(md) {
     if (trimmed.charAt(0) === '&' && trimmed.substring(0,4) === '&gt;') {
       flushList();
       var bqText = trimmed.replace(/^&gt;\s*/, '');
-      out.push('<blockquote><p>' + inlineFormat(bqText) + '</p></blockquote>');
+      out.push('<blockquote' + _indentAttr() + '><p>' + inlineFormat(bqText) + '</p></blockquote>');
       continue;
     }
 
@@ -6117,7 +6172,7 @@ function renderMarkdown(md) {
     } else if (/^\[IMAGE:/.test(trimmed)) {
       out.push(inlineFormat(trimmed));
     } else {
-      out.push('<p>' + inlineFormat(trimmed) + '</p>');
+      out.push('<p' + _indentAttr() + '>' + inlineFormat(trimmed) + '</p>');
     }
   }
 
@@ -9102,6 +9157,71 @@ function resetTypoPrefs() {
   __toast('↺ 已恢复默认阅读视野设置', 'info');
 }
 
+var _INLINE_FS_STEPS = ['0.80em', '0.86em', '0.92em', '1em', '1.08em', '1.16em', '1.26em'];
+var _INLINE_FS_LABELS = {
+  '0.80em': '极小 (12px)',
+  '0.86em': '偏小 (13px)',
+  '0.92em': '小一号 (14px)',
+  '1em': '默认 (15px)',
+  '1.08em': '大一号 (16.5px)',
+  '1.16em': '偏大 (17.5px)',
+  '1.26em': '特大 (19px)'
+};
+
+function _normalizeCssColorToHex(raw) {
+  var s = String(raw || '').trim().toLowerCase();
+  if (!s || s === 'inherit' || s === 'initial' || s === 'transparent') return '';
+  if (/^#[0-9a-f]{6}$/.test(s)) return s;
+  if (/^#[0-9a-f]{3}$/.test(s)) {
+    return '#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3];
+  }
+  var rgbM = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*[\d.]+)?\s*\)$/);
+  if (rgbM) {
+    var r = Math.min(255, parseInt(rgbM[1], 10));
+    var g = Math.min(255, parseInt(rgbM[2], 10));
+    var b = Math.min(255, parseInt(rgbM[3], 10));
+    return '#' + [r, g, b].map(function(v) { return (v < 16 ? '0' : '') + v.toString(16); }).join('');
+  }
+  return '';
+}
+
+function _normalizeFsToken(raw) {
+  var s = String(raw || '').trim().toLowerCase();
+  if (!s || s === '1em' || s === '1.0em' || s === '1.00em' || s === 'inherit' || s === 'normal') return '';
+  var emM = s.match(/^(0\.(?:7[5-9]|8\d|9\d)|1(?:\.[0-3]\d?)?)em$/);
+  if (emM) {
+    var val = parseFloat(emM[1]);
+    if (Math.abs(val - 1.0) < 0.015) return '';
+    // Snap to closest step or clean 2-decimal em
+    var best = _INLINE_FS_STEPS[3], bestD = 99;
+    for (var i = 0; i < _INLINE_FS_STEPS.length; i++) {
+      var d = Math.abs(parseFloat(_INLINE_FS_STEPS[i]) - val);
+      if (d < bestD) { bestD = d; best = _INLINE_FS_STEPS[i]; }
+    }
+    return best === '1em' ? '' : best;
+  }
+  var pxM = s.match(/^(1[1-9]|2[0-4])(?:\.5)?px$/);
+  if (pxM) {
+    var pxVal = parseFloat(s);
+    var ratio = pxVal / 15.0;
+    if (Math.abs(ratio - 1.0) < 0.04) return '';
+    var best2 = _INLINE_FS_STEPS[3], bestD2 = 99;
+    for (var j = 0; j < _INLINE_FS_STEPS.length; j++) {
+      var d2 = Math.abs(parseFloat(_INLINE_FS_STEPS[j]) - ratio);
+      if (d2 < bestD2) { bestD2 = d2; best2 = _INLINE_FS_STEPS[j]; }
+    }
+    return best2 === '1em' ? '' : best2;
+  }
+  return '';
+}
+
+function _buildSafeInlineStyleStr(colorHex, fsToken) {
+  var parts = [];
+  if (colorHex) parts.push('color:' + colorHex);
+  if (fsToken && fsToken !== '1em') parts.push('font-size:' + fsToken);
+  return parts.join(';');
+}
+
 function _inlineDomToMd(node) {
   if (!node) return '';
   if (node.nodeType === 3) {
@@ -9124,6 +9244,15 @@ function _inlineDomToMd(node) {
   if (tag === 'STRONG' || tag === 'B') return inner.trim() ? ('**' + inner + '**') : inner;
   if (tag === 'EM' || tag === 'I') return inner.trim() ? ('*' + inner + '*') : inner;
   if (tag === 'CODE') return '`' + inner + '`';
+  if (tag === 'SPAN') {
+    var spColor = _normalizeCssColorToHex((node.style && node.style.color) || node.getAttribute('data-color') || '');
+    var spFs = _normalizeFsToken((node.style && node.style.fontSize) || node.getAttribute('data-fs') || '');
+    var spStyle = _buildSafeInlineStyleStr(spColor, spFs);
+    if (spStyle && inner.trim()) {
+      return '<span style="' + spStyle + '">' + inner + '</span>';
+    }
+    return inner;
+  }
   if (tag === 'A') {
     var href = node.getAttribute('href') || '';
     if (node.classList && node.classList.contains('md-cite-link')) {
@@ -9133,6 +9262,15 @@ function _inlineDomToMd(node) {
     return '[' + inner + '](' + href + ')';
   }
   return inner;
+}
+
+function _wrapBlockIndentMd(blockMd, node) {
+  if (!blockMd || !node || !node.getAttribute) return blockMd;
+  var ind = parseInt(node.getAttribute('data-indent') || '0', 10);
+  if (ind === 1 || ind === 2) {
+    return '<div data-indent="' + ind + '">\n' + blockMd + '\n</div>';
+  }
+  return blockMd;
 }
 
 function domToMarkdown(rootEl) {
@@ -9150,7 +9288,7 @@ function domToMarkdown(rootEl) {
     if (/^H[1-6]$/.test(tag)) {
       var lvl = parseInt(tag.charAt(1), 10);
       var htxt = _inlineDomToMd(node).replace(/\n+/g, ' ').trim();
-      if (htxt) blocks.push(Array(lvl + 1).join('#') + ' ' + htxt);
+      if (htxt) blocks.push(_wrapBlockIndentMd(Array(lvl + 1).join('#') + ' ' + htxt, node));
     } else if (tag === 'HR') {
       blocks.push('---');
     } else if (tag === 'PRE') {
@@ -9158,7 +9296,7 @@ function domToMarkdown(rootEl) {
       blocks.push('```\n' + (codeEl.textContent || '').replace(/\n$/, '') + '\n```');
     } else if (tag === 'BLOCKQUOTE') {
       var bqLines = _inlineDomToMd(node).trim().split('\n').map(function(l) { return '> ' + l.trim(); });
-      blocks.push(bqLines.join('\n'));
+      blocks.push(_wrapBlockIndentMd(bqLines.join('\n'), node));
     } else if (tag === 'UL' || tag === 'OL') {
       var items = [];
       var liIdx = 1;
@@ -9171,7 +9309,7 @@ function domToMarkdown(rootEl) {
           }
         }
       });
-      if (items.length) blocks.push(items.join('\n'));
+      if (items.length) blocks.push(_wrapBlockIndentMd(items.join('\n'), node));
     } else if (tag === 'TABLE' || (node.classList && node.classList.contains('md-table-wrap'))) {
       var tblEl = tag === 'TABLE' ? node : node.querySelector('table');
       if (!tblEl) return;
@@ -9211,7 +9349,7 @@ function domToMarkdown(rootEl) {
     } else {
       // P or DIV generated when pressing Enter inside contenteditable
       var ptxt = _inlineDomToMd(node).trim();
-      if (ptxt) blocks.push(ptxt);
+      if (ptxt) blocks.push(_wrapBlockIndentMd(ptxt, node));
     }
   });
   return blocks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -9225,7 +9363,7 @@ function _sanitizePastedHtml(rawHtml) {
   });
   var allowedTags = {
     UL:1, OL:1, LI:1, P:1, DIV:1, H1:1, H2:1, H3:1, H4:1, BLOCKQUOTE:1,
-    STRONG:1, B:1, EM:1, I:1, CODE:1, A:1, SUP:1, BR:1, IMG:1, TABLE:1, THEAD:1, TBODY:1, TR:1, TH:1, TD:1
+    STRONG:1, B:1, EM:1, I:1, CODE:1, A:1, SUP:1, BR:1, IMG:1, SPAN:1, TABLE:1, THEAD:1, TBODY:1, TR:1, TH:1, TD:1
   };
   function cleanNode(node) {
     if (node.nodeType === 8) { // comment
@@ -9246,10 +9384,30 @@ function _sanitizePastedHtml(rawHtml) {
     var keepTitle = tag === 'A' ? node.getAttribute('title') : null;
     var keepSrc = tag === 'IMG' ? node.getAttribute('src') : null;
     var keepAlt = tag === 'IMG' ? (node.getAttribute('alt') || '') : null;
-    var keepClass = (node.className && /cite-badge|cite-link|md-img-wrap|md-article-img/.test(String(node.className))) ? String(node.className) : '';
+    var keepIndent = node.getAttribute('data-indent');
+    var keepSpanStyle = '';
+    if (tag === 'SPAN') {
+      var sc = _normalizeCssColorToHex((node.style && node.style.color) || '');
+      var sf = _normalizeFsToken((node.style && node.style.fontSize) || '');
+      keepSpanStyle = _buildSafeInlineStyleStr(sc, sf);
+      if (!keepSpanStyle) {
+        var sfrag = document.createDocumentFragment();
+        while (node.firstChild) sfrag.appendChild(node.firstChild);
+        if (node.parentNode) node.parentNode.replaceChild(sfrag, node);
+        return;
+      }
+    }
+    var keepClass = (node.className && /cite-badge|cite-link|md-img-wrap|md-article-img|md-inline-style/.test(String(node.className))) ? String(node.className) : '';
     var keepCiteUrl = node.getAttribute('data-cite-url');
     var keepCiteNum = node.getAttribute('data-cite-num');
     Array.prototype.slice.call(node.attributes).forEach(function(a) { node.removeAttribute(a.name); });
+    if (tag === 'SPAN' && keepSpanStyle) {
+      node.setAttribute('style', keepSpanStyle);
+      node.className = 'md-inline-style';
+    }
+    if ((keepIndent === '1' || keepIndent === '2') && /^(?:P|DIV|UL|OL|BLOCKQUOTE|H[1-4])$/.test(tag)) {
+      node.setAttribute('data-indent', keepIndent);
+    }
     if (tag === 'IMG') {
       if (keepSrc && (/^\/api\/article-image\b/i.test(keepSrc) || /^https?:\/\//i.test(keepSrc))) {
         node.setAttribute('src', keepSrc);
@@ -9989,12 +10147,421 @@ function cancelFormatPainter(silent) {
   if (!silent) __toast('已退出格式刷', 'info');
 }
 
+// ── 🎨 局部字号 (A-/A+) · 整段/列表缩进 (⇥/⇤) · 选中文字字色 (🎨 字色) ──
+function _getEffectiveEditorRange() {
+  var preview = document.getElementById('article-editor');
+  if (!preview) return null;
+  var sel = window.getSelection();
+  if (sel && sel.rangeCount) {
+    var r = sel.getRangeAt(0);
+    if (preview.contains(r.startContainer) && preview.contains(r.endContainer)) {
+      return r;
+    }
+  }
+  if (window._savedEditorRange && preview.contains(window._savedEditorRange.startContainer)) {
+    return window._savedEditorRange.cloneRange();
+  }
+  return null;
+}
+
+function _getInheritedInlineStyle(node, stopRoot) {
+  var color = '', fs = '';
+  var cur = node && node.nodeType === 3 ? node.parentElement : node;
+  while (cur && cur !== stopRoot) {
+    if (cur.tagName && cur.tagName.toUpperCase() === 'SPAN') {
+      if (!color) color = _normalizeCssColorToHex((cur.style && cur.style.color) || cur.getAttribute('data-color') || '');
+      if (!fs) fs = _normalizeFsToken((cur.style && cur.style.fontSize) || cur.getAttribute('data-fs') || '');
+    }
+    cur = cur.parentElement;
+  }
+  return { color: color, fs: fs };
+}
+
+function _mergeAdjacentStyleSpans(container) {
+  if (!container) return;
+  var spans = container.querySelectorAll('span.md-inline-style, span[style]');
+  Array.prototype.forEach.call(spans, function(sp) {
+    if (!sp.parentNode) return;
+    var nxt = sp.nextSibling;
+    while (nxt && nxt.nodeType === 1 && nxt.tagName.toUpperCase() === 'SPAN' &&
+           (nxt.getAttribute('style') || '') === (sp.getAttribute('style') || '')) {
+      while (nxt.firstChild) sp.appendChild(nxt.firstChild);
+      var rm = nxt;
+      nxt = nxt.nextSibling;
+      rm.parentNode.removeChild(rm);
+    }
+  });
+}
+
+function _styleTextNodesInRange(range, mutateFn) {
+  var preview = document.getElementById('article-editor');
+  if (!preview || !range) return { count: 0, lastFs: '', lastColor: '' };
+
+  // Collect all intersecting non-empty Text nodes inside #article-editor (skipping UI-ignored subtrees)
+  var walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT, {
+    acceptNode: function(tn) {
+      if (!tn.nodeValue || !tn.nodeValue.length) return NodeFilter.FILTER_REJECT;
+      var p = tn.parentElement;
+      if (p && p.closest && p.closest('[data-ui-ignore="1"]')) return NodeFilter.FILTER_REJECT;
+      try {
+        return range.intersectsNode(tn) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      } catch (_e) {
+        return NodeFilter.FILTER_REJECT;
+      }
+    }
+  });
+  var textNodes = [];
+  var curTn;
+  while ((curTn = walker.nextNode())) {
+    textNodes.push(curTn);
+  }
+  if (!textNodes.length) return { count: 0, lastFs: '', lastColor: '' };
+
+  var rStartC = range.startContainer, rStartO = range.startOffset;
+  var rEndC = range.endContainer, rEndO = range.endOffset;
+  var touchedNodes = [];
+  var lastFs = '', lastColor = '';
+
+  for (var i = 0; i < textNodes.length; i++) {
+    var tn = textNodes[i];
+    var sOff = (tn === rStartC) ? rStartO : 0;
+    var eOff = (tn === rEndC) ? rEndO : tn.nodeValue.length;
+    if (sOff >= eOff) continue;
+    var segTxt = tn.nodeValue.slice(sOff, eOff);
+    if (!segTxt.trim()) continue;
+
+    // Split boundary text node if partial
+    if (eOff < tn.nodeValue.length) tn.splitText(eOff);
+    var mid = (sOff > 0) ? tn.splitText(sOff) : tn;
+
+    var curStyle = _getInheritedInlineStyle(mid, preview);
+    var nextStyle = mutateFn(curStyle.color, curStyle.fs) || { color: curStyle.color, fs: curStyle.fs };
+    var nColor = _normalizeCssColorToHex(nextStyle.color || '');
+    var nFs = _normalizeFsToken(nextStyle.fs || '');
+    var cssStr = _buildSafeInlineStyleStr(nColor, nFs);
+    lastColor = nColor;
+    lastFs = nFs || '1em';
+
+    var parentEl = mid.parentElement;
+    // Reuse existing single-child inline <span> cleanly instead of nesting spans
+    if (parentEl && parentEl !== preview && parentEl.tagName.toUpperCase() === 'SPAN' && parentEl.childNodes.length === 1) {
+      if (cssStr) {
+        parentEl.setAttribute('style', cssStr);
+        parentEl.className = 'md-inline-style';
+        touchedNodes.push(mid);
+      } else {
+        parentEl.parentNode.replaceChild(mid, parentEl);
+        touchedNodes.push(mid);
+      }
+    } else if (cssStr) {
+      var sp = document.createElement('span');
+      sp.className = 'md-inline-style';
+      sp.setAttribute('style', cssStr);
+      mid.parentNode.insertBefore(sp, mid);
+      sp.appendChild(mid);
+      touchedNodes.push(mid);
+    } else {
+      // Unwrap any outer styled <span> if the user reset back to default
+      if (parentEl && parentEl !== preview && parentEl.tagName.toUpperCase() === 'SPAN') {
+        var gp = parentEl.parentNode;
+        if (gp) {
+          var beforeNodes = [], afterNodes = [], seenMid = false;
+          Array.prototype.slice.call(parentEl.childNodes).forEach(function(ch) {
+            if (ch === mid) { seenMid = true; return; }
+            if (!seenMid) beforeNodes.push(ch); else afterNodes.push(ch);
+          });
+          if (beforeNodes.length) {
+            var spB = parentEl.cloneNode(false);
+            beforeNodes.forEach(function(n) { spB.appendChild(n); });
+            gp.insertBefore(spB, parentEl);
+          }
+          gp.insertBefore(mid, parentEl);
+          if (afterNodes.length) {
+            var spA = parentEl.cloneNode(false);
+            afterNodes.forEach(function(n) { spA.appendChild(n); });
+            gp.insertBefore(spA, parentEl);
+          }
+          gp.removeChild(parentEl);
+        }
+      }
+      touchedNodes.push(mid);
+    }
+  }
+
+  _mergeAdjacentStyleSpans(preview);
+
+  if (touchedNodes.length) {
+    try {
+      var firstT = touchedNodes[0];
+      var lastT = touchedNodes[touchedNodes.length - 1];
+      if (preview.contains(firstT) && preview.contains(lastT)) {
+        var newR = document.createRange();
+        newR.setStart(firstT, 0);
+        newR.setEnd(lastT, lastT.nodeValue ? lastT.nodeValue.length : 0);
+        var sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(newR);
+        }
+        window._savedEditorRange = newR.cloneRange();
+      }
+    } catch (_re) {}
+  }
+  return { count: touchedNodes.length, lastFs: lastFs, lastColor: lastColor };
+}
+
+function stepSelectionFontSize(delta) {
+  var preview = document.getElementById('article-editor');
+  if (!preview) return;
+  if (!window._visualEditMode) toggleVisualDirectEdit(null, null, null);
+  var r = _getEffectiveEditorRange();
+  var usedWholeBlock = false;
+  if (!r || r.collapsed) {
+    var blk = _getCurrentSelectionArticleBlock();
+    if (!blk) {
+      __toast('请先选中要调整字号的文字，或把光标点到段落里（调全局阅读字号请用右上角 A-/A+）', 'info');
+      return;
+    }
+    r = document.createRange();
+    r.selectNodeContents(blk);
+    usedWholeBlock = true;
+  }
+  // Anchor step based on the first text node in the selection so multi-node clicks stay in lockstep
+  var baseFs = '1em';
+  var baseWalk = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT, {
+    acceptNode: function(tn) {
+      if (!tn.nodeValue || !tn.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+      try { return r.intersectsNode(tn) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT; } catch (_e) { return NodeFilter.FILTER_REJECT; }
+    }
+  });
+  var firstTn = baseWalk.nextNode();
+  if (firstTn) {
+    var st0 = _getInheritedInlineStyle(firstTn, preview);
+    if (st0.fs) baseFs = st0.fs;
+  }
+  var curIdx = _INLINE_FS_STEPS.indexOf(baseFs);
+  if (curIdx < 0) curIdx = 3;
+  var nextIdx = Math.max(0, Math.min(_INLINE_FS_STEPS.length - 1, curIdx + (delta > 0 ? 1 : -1)));
+  var targetFs = _INLINE_FS_STEPS[nextIdx];
+
+  var res = _styleTextNodesInRange(r, function(curColor) {
+    return { color: curColor, fs: targetFs === '1em' ? '' : targetFs };
+  });
+  if (res.count > 0) {
+    scheduleArticleAutosave();
+    var lbl = _INLINE_FS_LABELS[targetFs] || targetFs;
+    __toast((delta < 0 ? '🔽 ' : '🔼 ') + (usedWholeBlock ? '当前段落字号 → ' : '选中文字字号 → ') + lbl, 'success');
+  }
+}
+
+function toggleTextColorPopover(e) {
+  if (e) e.stopPropagation();
+  var pop = document.getElementById('dock-color-popover');
+  var btn = document.getElementById('btn-dock-color');
+  if (!pop || !btn) return;
+  if (pop.style.display === 'inline-flex') {
+    pop.style.display = 'none';
+    return;
+  }
+  rememberArticleEditorRange();
+  var rect = btn.getBoundingClientRect();
+  pop.style.display = 'inline-flex';
+  var popW = pop.offsetWidth || 360;
+  var leftPx = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.left + rect.width / 2 - popW / 2));
+  var topPx = Math.max(12, rect.top - (pop.offsetHeight || 42) - 10);
+  pop.style.left = leftPx + 'px';
+  pop.style.top = topPx + 'px';
+}
+
+function applySelectionTextColor(hexColor, keepOpen) {
+  var preview = document.getElementById('article-editor');
+  if (!preview) return;
+  if (!window._visualEditMode) toggleVisualDirectEdit(null, null, null);
+  var normHex = _normalizeCssColorToHex(hexColor);
+  var r = _getEffectiveEditorRange();
+  var usedWholeBlock = false;
+  if (!r || r.collapsed) {
+    var blk = _getCurrentSelectionArticleBlock();
+    if (!blk) {
+      __toast('请先涂黑选中要改颜色的文字，或把光标点到段落里', 'info');
+      return;
+    }
+    r = document.createRange();
+    r.selectNodeContents(blk);
+    usedWholeBlock = true;
+  }
+  var res = _styleTextNodesInRange(r, function(_curColor, curFs) {
+    return { color: normHex, fs: curFs };
+  });
+  var dot = document.getElementById('dock-color-dot');
+  if (dot) dot.style.background = normHex || '#e2e8f0';
+  if (!keepOpen) {
+    var pop = document.getElementById('dock-color-popover');
+    if (pop) pop.style.display = 'none';
+  }
+  if (res.count > 0) {
+    scheduleArticleAutosave();
+    if (!keepOpen) {
+      __toast(normHex ? ('🎨 已设置' + (usedWholeBlock ? '整段' : '选中文字') + '颜色 ' + normHex) : '↺ 已恢复默认正文黑色', 'success');
+    }
+  }
+}
+
+function _mergeAdjacentSameIndentLists(preview) {
+  if (!preview) return;
+  var cur = preview.firstElementChild;
+  while (cur && cur.nextElementSibling) {
+    var nxt = cur.nextElementSibling;
+    if ((cur.tagName === 'UL' || cur.tagName === 'OL') && cur.tagName === nxt.tagName &&
+        (cur.getAttribute('data-indent') || '') === (nxt.getAttribute('data-indent') || '')) {
+      while (nxt.firstChild) cur.appendChild(nxt.firstChild);
+      nxt.parentNode.removeChild(nxt);
+      continue;
+    }
+    cur = nxt;
+  }
+}
+
+function stepSelectionIndent(delta) {
+  var preview = document.getElementById('article-editor');
+  if (!preview) return;
+  if (!window._visualEditMode) toggleVisualDirectEdit(null, null, null);
+
+  var savedR = _getEffectiveEditorRange();
+  var blks = _getSelectedArticleBlocks();
+  if (!blks.length) {
+    var single = _getCurrentSelectionArticleBlock();
+    if (single) blks = [single];
+  }
+  if (!blks.length) {
+    __toast('请先选中要缩进的段落或列表（支持一次选多段）', 'info');
+    return;
+  }
+
+  // Group <li> elements by parent UL/OL so whole-list vs partial-list indent works cleanly
+  var liGroups = new Map();
+  var nonLiTargets = [];
+  blks.forEach(function(b) {
+    if (!b || !b.tagName) return;
+    var tg = b.tagName.toUpperCase();
+    if (tg === 'LI' && b.parentNode && (b.parentNode.tagName === 'UL' || b.parentNode.tagName === 'OL') && b.parentNode.parentNode === preview) {
+      var arr = liGroups.get(b.parentNode) || [];
+      arr.push(b);
+      liGroups.set(b.parentNode, arr);
+    } else if (b.parentNode === preview && /^(?:P|DIV|BLOCKQUOTE|H[1-4]|UL|OL)$/.test(tg)) {
+      if (nonLiTargets.indexOf(b) < 0) nonLiTargets.push(b);
+    }
+  });
+
+  var appliedLevel = 0;
+  var changed = 0;
+
+  function applyIndentAttr(el) {
+    var cur = parseInt(el.getAttribute('data-indent') || '0', 10) || 0;
+    var nxt = Math.max(0, Math.min(2, cur + (delta > 0 ? 1 : -1)));
+    appliedLevel = nxt;
+    if (nxt !== cur) {
+      if (nxt > 0) el.setAttribute('data-indent', String(nxt));
+      else el.removeAttribute('data-indent');
+      changed++;
+    }
+  }
+
+  nonLiTargets.forEach(applyIndentAttr);
+
+  liGroups.forEach(function(selLis, listEl) {
+    var allLis = Array.prototype.filter.call(listEl.children, function(ch) { return ch.tagName && ch.tagName.toUpperCase() === 'LI'; });
+    if (selLis.length >= allLis.length) {
+      applyIndentAttr(listEl);
+    } else {
+      // Split partial selected <li> items out into a sibling list with the new indent
+      var curInd = parseInt(listEl.getAttribute('data-indent') || '0', 10) || 0;
+      var nxtInd = Math.max(0, Math.min(2, curInd + (delta > 0 ? 1 : -1)));
+      appliedLevel = nxtInd;
+      if (nxtInd === curInd) return;
+      var selSet = new Set(selLis);
+      var frag = document.createDocumentFragment();
+      var runList = null, runIsSel = null;
+      allLis.forEach(function(li) {
+        var isSel = selSet.has(li);
+        if (!runList || runIsSel !== isSel) {
+          runList = document.createElement(listEl.tagName.toLowerCase());
+          var lv = isSel ? nxtInd : curInd;
+          if (lv > 0) runList.setAttribute('data-indent', String(lv));
+          frag.appendChild(runList);
+          runIsSel = isSel;
+        }
+        runList.appendChild(li);
+      });
+      listEl.parentNode.replaceChild(frag, listEl);
+      changed++;
+    }
+  });
+
+  _mergeAdjacentSameIndentLists(preview);
+
+  // Re-select the affected blocks if user had a multi-block selection so consecutive Tab / A- / color clicks work
+  try {
+    if (savedR && !savedR.collapsed && blks.length) {
+      var firstB = blks[0], lastB = blks[blks.length - 1];
+      if (preview.contains(firstB) && preview.contains(lastB)) {
+        var nr = document.createRange();
+        nr.setStart(firstB, 0);
+        nr.setEnd(lastB, lastB.childNodes.length);
+        var s = window.getSelection();
+        if (s) { s.removeAllRanges(); s.addRange(nr); }
+        window._savedEditorRange = nr.cloneRange();
+      }
+    }
+  } catch (_ie) {}
+
+  if (changed > 0) {
+    scheduleArticleAutosave();
+    __toast(appliedLevel > 0 ? ('⇥ 已整段缩进（第 ' + appliedLevel + ' 级，推公众号同步缩进）') : '⇤ 已取消缩进恢复左对齐', 'success');
+  } else {
+    __toast(delta > 0 ? '已达最大缩进（2 级）' : '当前已是左对齐（0 缩进）', 'info');
+  }
+}
+
 function activateFormatPainter(lockContinuous) {
   var preview = document.getElementById('article-editor');
   if (!preview || !window._visualEditMode) return;
   if (window._formatPainterState && !lockContinuous) {
     cancelFormatPainter(false);
     return;
+  }
+  // If user highlighted inline text, sample inline color/font-size/bold!
+  var sel = window.getSelection();
+  var hasInlineSel = sel && sel.rangeCount && !sel.getRangeAt(0).collapsed && preview.contains(sel.getRangeAt(0).startContainer);
+  if (hasInlineSel) {
+    var sr = sel.getRangeAt(0);
+    var anc = sr.startContainer.nodeType === 3 ? sr.startContainer.parentElement : sr.startContainer;
+    var inh = _getInheritedInlineStyle(anc, preview);
+    var isBold = !!(anc && anc.closest && anc.closest('strong, b'));
+    if (inh.color || inh.fs || isBold) {
+      window._formatPainterState = {
+        mode: 'inline',
+        color: inh.color,
+        fs: inh.fs,
+        bold: isBold,
+        locked: !!lockContinuous
+      };
+      var parts = [];
+      if (inh.color) parts.push('字色');
+      if (inh.fs) parts.push('字号');
+      if (isBold) parts.push('加粗');
+      var ilbl = parts.join('+');
+      var btn0 = document.getElementById('btn-format-painter');
+      if (btn0) {
+        btn0.textContent = '🖌️ 刷「' + ilbl + '」' + (lockContinuous ? '🔒' : '…');
+        btn0.style.background = '#f59e0b';
+        btn0.style.color = '#0f172a';
+        btn0.style.borderColor = '#fbbf24';
+      }
+      preview.style.cursor = 'copy';
+      __toast('🖌️ 已吸取文字格式（' + ilbl + '）——涂黑选中目标文字即可刷上' + (lockContinuous ? '（连续模式，按 Esc 结束）' : ''), 'info');
+      return;
+    }
   }
   var blk = _getCurrentSelectionArticleBlock();
   if (!blk) {
@@ -10003,7 +10570,9 @@ function activateFormatPainter(lockContinuous) {
   }
   var tag = blk.tagName.toUpperCase();
   if (tag === 'DIV') tag = 'P';
+  var indentSrc = parseInt(blk.getAttribute('data-indent') || '0', 10) || 0;
   if (tag === 'LI' && blk.parentNode) {
+    indentSrc = parseInt(blk.parentNode.getAttribute('data-indent') || '0', 10) || 0;
     tag = blk.parentNode.tagName.toUpperCase() === 'OL' ? 'OL_LI' : 'UL_LI';
   }
   if (!_BLOCK_TAG_LABELS[tag]) {
@@ -10018,12 +10587,22 @@ function activateFormatPainter(lockContinuous) {
       allBold = true;
     }
   }
+  var firstSp = blk.querySelector('span.md-inline-style, span[style]');
+  var blkColor = '', blkFs = '';
+  if (firstSp && (firstSp.textContent || '').trim() === (blk.textContent || '').trim()) {
+    blkColor = _normalizeCssColorToHex((firstSp.style && firstSp.style.color) || '');
+    blkFs = _normalizeFsToken((firstSp.style && firstSp.style.fontSize) || '');
+  }
   window._formatPainterState = {
+    mode: 'block',
     blockTag: tag,
     allBold: allBold,
+    indent: indentSrc,
+    color: blkColor,
+    fs: blkFs,
     locked: !!lockContinuous
   };
-  var lbl = _BLOCK_TAG_LABELS[tag] + (allBold ? '·整段加粗' : '');
+  var lbl = _BLOCK_TAG_LABELS[tag] + (indentSrc ? '·缩进' : '') + (allBold ? '·加粗' : '') + (blkColor ? '·字色' : '') + (blkFs ? '·字号' : '');
   var btn = document.getElementById('btn-format-painter');
   if (btn) {
     btn.textContent = '🖌️ 刷「' + lbl + '」' + (lockContinuous ? '🔒' : '…');
@@ -10042,17 +10621,44 @@ function handleEditorFormatPainterMouseUp(e) {
   if (!st) return;
   var preview = document.getElementById('article-editor');
   if (!preview) return;
+  if (st.mode === 'inline') {
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.getRangeAt(0).collapsed || !preview.contains(sel.getRangeAt(0).startContainer)) {
+      return;
+    }
+    var tr = sel.getRangeAt(0);
+    if (st.color || st.fs) {
+      _styleTextNodesInRange(tr, function(cc, cf) {
+        return { color: st.color || cc, fs: st.fs || cf };
+      });
+    }
+    if (st.bold) {
+      try { document.execCommand('bold'); } catch (_be) {}
+    }
+    scheduleArticleAutosave();
+    __toast('🖌️ 已刷上文字样式', 'success');
+    if (!st.locked) cancelFormatPainter(true);
+    return;
+  }
   var blk = _findTopLevelArticleBlock(e.target, preview);
   if (!blk) return;
   var newEl = setCurrentBlockTag(st.blockTag, blk);
-  if (newEl && st.blockTag === 'P' && st.allBold) {
-    var plain = (newEl.textContent || '').trim();
-    if (plain) {
-      newEl.innerHTML = '<strong>' + escapeHtml(plain) + '</strong>';
-      scheduleArticleAutosave();
+  if (newEl) {
+    var indTarget = (newEl.tagName === 'LI' && newEl.parentNode) ? newEl.parentNode : newEl;
+    if (st.indent > 0) indTarget.setAttribute('data-indent', String(st.indent));
+    else indTarget.removeAttribute('data-indent');
+    if (st.blockTag === 'P' && st.allBold) {
+      var plain = (newEl.textContent || '').trim();
+      if (plain) newEl.innerHTML = '<strong>' + escapeHtml(plain) + '</strong>';
     }
+    if (st.color || st.fs) {
+      var br = document.createRange();
+      br.selectNodeContents(newEl);
+      _styleTextNodesInRange(br, function() { return { color: st.color, fs: st.fs }; });
+    }
+    scheduleArticleAutosave();
   }
-  var lbl = _BLOCK_TAG_LABELS[st.blockTag] + (st.allBold ? '·整段加粗' : '');
+  var lbl = _BLOCK_TAG_LABELS[st.blockTag] + (st.indent ? '·缩进' : '') + (st.allBold ? '·加粗' : '');
   __toast('🖌️ 已刷成「' + lbl + '」', 'success');
   if (!st.locked) {
     cancelFormatPainter(true);
@@ -10060,19 +10666,28 @@ function handleEditorFormatPainterMouseUp(e) {
 }
 
 function cleanBlockOrSelectionFormat() {
-  // 清除杂乱样式：一键清除光标所在段落/标题（或选中区域）里粘贴带入的杂乱外来样式
+  // 清除格式：选中文字时清除颜色/字号；未选中时清除当前段落的杂乱样式与缩进
   var preview = document.getElementById('article-editor');
   if (!preview || !window._visualEditMode) return;
   var sel = window.getSelection();
+  if (sel && sel.rangeCount && !sel.getRangeAt(0).collapsed && preview.contains(sel.getRangeAt(0).startContainer)) {
+    _styleTextNodesInRange(sel.getRangeAt(0), function() { return { color: '', fs: '' }; });
+    scheduleArticleAutosave();
+    __toast('🧹 已清除选中文字的颜色与字号', 'success');
+    return;
+  }
   var node = (sel && sel.anchorNode) ? (sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode) : null;
   var blk = node ? _findTopLevelArticleBlock(node, preview) : null;
   if (blk) {
     var spans = blk.querySelectorAll('span, font');
     Array.prototype.forEach.call(spans, function(sp) {
-      var txt = document.createTextNode(sp.textContent || '');
-      if (sp.parentNode) sp.parentNode.replaceChild(txt, sp);
+      var frag = document.createDocumentFragment();
+      while (sp.firstChild) frag.appendChild(sp.firstChild);
+      if (sp.parentNode) sp.parentNode.replaceChild(frag, sp);
     });
     blk.removeAttribute('style');
+    blk.removeAttribute('data-indent');
+    if (blk.tagName === 'LI' && blk.parentNode) blk.parentNode.removeAttribute('data-indent');
     Array.prototype.forEach.call(blk.querySelectorAll('[style]'), function(el) {
       el.removeAttribute('style');
     });
@@ -10080,7 +10695,7 @@ function cleanBlockOrSelectionFormat() {
       blk.textContent = blk.textContent;
     }
     scheduleArticleAutosave();
-    __toast('🧹 已清除粘贴带入的杂乱样式', 'success');
+    __toast('🧹 已恢复本段默认字号、颜色与左对齐', 'success');
   } else {
     document.execCommand('removeFormat');
     scheduleArticleAutosave();
@@ -10089,6 +10704,11 @@ function cleanBlockOrSelectionFormat() {
 }
 
 function handleArticleEditorKeydown(e) {
+  if (e.key === 'Tab' && window._visualEditMode) {
+    e.preventDefault();
+    stepSelectionIndent(e.shiftKey ? -1 : 1);
+    return;
+  }
   if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'S')) {
     if (window._visualEditMode || window._mdEditMode) {
       e.preventDefault();
@@ -10096,6 +10716,11 @@ function handleArticleEditorKeydown(e) {
     }
   } else if (e.key === 'Escape' && window._visualEditMode) {
     e.preventDefault();
+    var cpop = document.getElementById('dock-color-popover');
+    if (cpop && cpop.style.display === 'inline-flex') {
+      cpop.style.display = 'none';
+      return;
+    }
     if (window._formatPainterState) {
       cancelFormatPainter(false);
       return;
@@ -10130,7 +10755,7 @@ if (!window._arEditorGlobalHooksBound) {
     var t = e.target;
     // 点在正文区内部、底部浮动条、视野调节条、或快捷按钮区时不触发退出
     if (preview.contains(t)) return;
-    var keepIds = ['floating-edit-dock', 'article-typo-bar', 'block-hover-pill', 'btn-typo-settings', 'btn-toggle-visual-edit', 'btn-sticky-visual-edit', 'btn-save-md-edit', 'btn-sticky-save', 'btn-toggle-md-edit'];
+    var keepIds = ['floating-edit-dock', 'dock-color-popover', 'article-typo-bar', 'block-hover-pill', 'btn-typo-settings', 'btn-toggle-visual-edit', 'btn-sticky-visual-edit', 'btn-save-md-edit', 'btn-sticky-save', 'btn-toggle-md-edit'];
     for (var i = 0; i < keepIds.length; i++) {
       var el = document.getElementById(keepIds[i]);
       if (el && (el === t || el.contains(t))) return;
@@ -10253,8 +10878,10 @@ function _syncEditButtonsUI(isEditing) {
   var btnSave = document.getElementById('btn-save-md-edit');
   var btnStickySave = document.getElementById('btn-sticky-save');
   var dock = document.getElementById('floating-edit-dock');
+  var cpop = document.getElementById('dock-color-popover');
   var pill = document.getElementById('block-hover-pill');
   if (pill && isEditing) pill.style.display = 'none';
+  if (cpop && !isEditing) cpop.style.display = 'none';
   if (dock) dock.style.display = isEditing ? 'inline-flex' : 'none';
   if (btnVis) {
     btnVis.textContent = isEditing ? '👁 退出改字' : '✏️ 直接改字';
@@ -12034,14 +12661,15 @@ var _ARTICLE_TARGET_PRESETS = {
 
 function _computePureArticleMetrics(mdText) {
   var body = String(mdText || '').replace(/^---[\s\S]*?---\s*/, '');
-  // 去掉图片和链接 URL 避免虚高字数
-  var noImg = body.replace(/!\[[^\]]*\]\([^)]*\)/g, '');
+  // 去掉图片、内联样式标签和链接 URL 避免虚高字数
+  var noTags = body.replace(/<\/?(?:span|div)(?:\s+[^>]*)?>/gi, '');
+  var noImg = noTags.replace(/!\[[^\]]*\]\([^)]*\)/g, '');
   var noLinks = noImg.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
   var cjkMatches = noLinks.match(/[\u4e00-\u9fff]/g) || [];
   var enMatches = noLinks.match(/[A-Za-z0-9]+/g) || [];
   var pureWords = cjkMatches.length + enMatches.length;
 
-  var lines = body.split(/\r?\n/);
+  var lines = noTags.split(/\r?\n/);
   var paraCount = 0;
   var longParaCount = 0;
   for (var i = 0; i < lines.length; i++) {

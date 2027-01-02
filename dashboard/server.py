@@ -7233,7 +7233,7 @@ def _get_app_build_info():
         except Exception:
             meta = {}
 
-    ver = str(meta.get("version") or "v2.13")
+    ver = str(meta.get("version") or "v2.14")
     commit = str(meta.get("commit") or build_hash[:7])
     dep_str = str(meta.get("deployed_at") or deployed_at)
     note = str(meta.get("note") or "")
